@@ -27,6 +27,8 @@ export interface PageResult {
   staffSpace: number;
   /** The corners of the sheet, from the top left clockwise, if the page was straightened. */
   straightened: [number, number][] | null;
+  /** Whether the page was flattened by its staff lines instead. */
+  unbent: boolean;
   /** Seconds each stage took. */
   seconds: Partial<Record<Stage, number>>;
   lines: Line[];
@@ -89,6 +91,7 @@ fn page_result(info: &PageInfo, strips: Vec<Strip>) -> JsValue {
         ("staves", info.staves.into()),
         ("staffSpace", info.staff_space.into()),
         ("straightened", info.straightened.map_or(JsValue::NULL, corners)),
+        ("unbent", info.unbent.into()),
         ("seconds", object(&seconds)),
         ("lines", array(&info.lines, line)),
         ("quarters", info.quarters.into()),
@@ -142,7 +145,7 @@ pub struct Reader {
 
 #[wasm_bindgen]
 impl Reader {
-    /// `straighten`: takes the perspective and the shadows off photos of a sheet first. Without it, the results are
+    /// `straighten`: takes the perspective and the shadows off photos of a sheet first, or flattens a bent page. Without it, the results are
     /// those of native homr.
     #[wasm_bindgen(constructor)]
     pub fn new(straighten: bool) -> Self {

@@ -51,7 +51,8 @@ pub use image::{Image, Point, Rect};
 pub use median::median_blur;
 pub use morphology::{close, dilate, erode};
 pub use perspective::{
-    get_perspective_transform, invert_matrix, multiply_matrices, transform_point, warp_perspective_cubic, Matrix,
+    get_perspective_transform, invert_matrix, multiply_matrices, transform_point, warp_cubic, warp_perspective_cubic,
+    Matrix,
 };
 pub use pixels::{bgr_to_gray, threshold_binary};
 pub use polygon::{

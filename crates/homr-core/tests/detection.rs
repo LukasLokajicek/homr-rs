@@ -20,7 +20,7 @@ fn same_image(actual: &Image, expected: &Image, what: &str) {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn cleans_masks_like_homr() {
     on_all_pages(|page| {
         let name = page.display();
@@ -65,7 +65,7 @@ fn same_boxes(actual: &[RotatedBoundingBox], expected: &[RotatedBoundingBox], wh
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn predicts_symbols_like_homr() {
     let counts = on_all_pages(|page| {
         let name = page.display();
@@ -97,7 +97,7 @@ fn assert_notehead_with_stem(actual: &NoteheadWithStem, expected: Record, what: 
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn finds_staffs_like_homr() {
     let counts = on_all_pages(|page| {
         let name = page.display();

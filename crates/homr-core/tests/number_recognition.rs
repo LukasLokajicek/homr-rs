@@ -75,7 +75,7 @@ fn assert_symbols(actual: &[EncodedSymbol], expected: Record, what: &str) {
 
 /// The staff images of the recordings, as they are and as single staffs whose notes became rests in some measures.
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn reads_recorded_staffs() {
     let data = Stage::load_private("numbers");
     let counts = on_all_pages(|page| {

@@ -274,3 +274,39 @@ pub fn shorten_measure_rests_in_pickup(parts: &mut [Part]) {
         }
     }
 }
+
+/// homr's tests/test_music_xml_generator.py.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music_xml::model::Pitch;
+
+    fn note(staff: i32, start: i64, duration: i64) -> Note {
+        Note { staff, voice: 1, start, duration: Some(duration), ..Default::default() }
+    }
+
+    #[test]
+    fn notes_that_sound_together_get_voices_of_their_own() {
+        let mut measure = Measure::new(1);
+        measure.notes = vec![
+            note(1, 0, 4),
+            note(1, 0, 2),
+            note(1, 2, 2),
+            Note { is_chord: true, ..note(1, 2, 2) },
+            note(2, 0, 4),
+            note(2, 0, 2),
+        ];
+        rebalance_voices(&mut measure);
+        assert_eq!(measure.notes.iter().map(|n| n.voice).collect::<Vec<_>>(), [2, 1, 1, 1, 6, 5]);
+    }
+
+    #[test]
+    fn without_slurs_there_are_no_ties() {
+        let mut measure = Measure::new(1);
+        let pitch = Some(Pitch { step: 'C', octave: "4".into(), alter: None });
+        measure.notes = vec![Note { pitch: pitch.clone(), ..note(1, 0, 4) }, Note { pitch, ..note(1, 4, 4) }];
+        let mut part = Part { has_two_staves: false, measures: vec![measure], divisions: 1 };
+        convert_ties(&mut part);
+        assert!(part.measures[0].notes.iter().all(|n| n.ties.is_empty()));
+    }
+}

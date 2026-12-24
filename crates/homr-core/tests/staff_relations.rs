@@ -197,7 +197,7 @@ fn scores(probabilities: &Array) -> Tensor {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn groups_recorded_pages() {
     on_all_pages(|page| {
         let name = page.display();
@@ -227,7 +227,7 @@ fn groups_recorded_pages() {
 
 /// Staffs of recorded pages, cut in two.
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn joins_pieces_of_recorded_staffs() {
     let data = Stage::load_private("relations");
     let cases = data.record("pieces").items();

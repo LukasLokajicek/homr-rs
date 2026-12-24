@@ -55,3 +55,73 @@ fn add_measure_accidentals(measure: &mut Measure, fifths: i32) {
         active.insert(key, alter);
     }
 }
+
+/// homr's tests/test_accidentals.py. tests/homr_tests.rs has those which go through the whole generator.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music_xml::model::{Item, Note, Pitch};
+
+    fn note(alter: i32, start: i64) -> Note {
+        let pitch = Some(Pitch { step: 'F', octave: "4".into(), alter: Some(alter) });
+        Note { staff: 1, voice: 1, pitch, start, duration: Some(4), ..Default::default() }
+    }
+
+    fn with_step(step: char, note: Note) -> Note {
+        Note { pitch: note.pitch.map(|p| Pitch { step, ..p }), ..note }
+    }
+
+    fn printed(fifths: i32, measures: Vec<Vec<Note>>) -> Vec<Option<&'static str>> {
+        let measures = measures.into_iter().map(|notes| Measure { notes, ..Measure::new(1) }).collect();
+        let mut part = Part { has_two_staves: true, measures, divisions: 4 };
+        part.measures[0].items.push(Item { time: 0, kind: ItemKind::Key { fifths } });
+        add_accidentals(&mut part);
+        part.measures.iter().flat_map(|m| &m.notes).map(|n| n.accidental).collect()
+    }
+
+    #[test]
+    fn the_key_goes_on_but_signs_end_with_the_measure() {
+        let signs = printed(1, vec![vec![note(1, 0), note(0, 4), note(0, 8)], vec![note(1, 0), note(0, 4)]]);
+        assert_eq!(signs, [None, Some("natural"), None, None, Some("natural")]);
+    }
+
+    #[test]
+    fn signs_hold_for_one_staff_and_octave() {
+        let mut higher = note(0, 4);
+        higher.pitch.as_mut().unwrap().octave = "5".into();
+        let lower_staff = Note { staff: 2, ..note(0, 8) };
+        let signs = printed(0, vec![vec![note(1, 0), higher, lower_staff, note(1, 12), note(0, 16)]]);
+        assert_eq!(signs, [Some("sharp"), None, None, None, Some("natural")]);
+    }
+
+    #[test]
+    fn two_voices_on_one_note_share_the_sign() {
+        assert_eq!(printed(0, vec![vec![note(-1, 0), Note { voice: 2, ..note(-1, 0) }]]), [Some("flat"), None]);
+    }
+
+    #[test]
+    fn voices_are_read_in_the_order_they_sound() {
+        let signs = printed(0, vec![vec![with_step('G', note(0, 0)), note(1, 4), Note { voice: 2, ..note(1, 0) }]]);
+        assert_eq!(signs, [None, None, Some("sharp")]);
+    }
+
+    #[test]
+    fn a_tied_note_does_not_set_the_sign_of_the_next_measure() {
+        let start = Note { ties: vec!["start"], ..note(1, 0) };
+        let stop = Note { ties: vec!["stop"], ..note(1, 0) };
+        assert_eq!(printed(0, vec![vec![start], vec![stop, note(1, 4)]]), [Some("sharp"), None, Some("sharp")]);
+    }
+
+    #[test]
+    fn the_notes_of_a_chord_sound_at_the_same_time() {
+        let chord = [with_step('D', note(0, 0)), Note { is_chord: true, ..note(1, 0) }];
+        let signs = printed(0, vec![[&chord[..], &[Note { voice: 2, ..note(1, 0) }]].concat()]);
+        assert_eq!(signs, [None, Some("sharp"), None]);
+    }
+
+    #[test]
+    fn a_grace_note_sets_the_sign_before_the_note_it_precedes() {
+        let grace = Note { is_grace: true, duration: None, ..note(1, 0) };
+        assert_eq!(printed(0, vec![vec![note(0, 0), grace]]), [Some("natural"), Some("sharp")]);
+    }
+}

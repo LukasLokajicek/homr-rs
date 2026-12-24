@@ -1,9 +1,11 @@
-homr-rs is a changed version of homr (commit a48efea), ported to Rust in December 2026. Straightening the page and the
-decoder that reads a staff in one call are not in homr. It contains code ported from:
+homr-rs is a changed version of homr (commit a48efea), ported to Rust in December 2026. Straightening the page,
+flattening a bent one and the decoder that reads a staff in one call are not in homr. It contains code ported from:
 
 - homr (https://github.com/liebharc/homr), AGPL-3.0 with homr's app permission: see LICENSE and LICENSE_EXCEPTION.md.
+  Its tests are ported too: crates/homr-core/tests/homr_tests.rs with its data, and `mod tests` in crates/homr-core/src.
 - homr-web (https://github.com/claudiamatosa/homr-web), AGPL-3.0 with homr's app permission, as its README states for the
   whole repository: parts of the port follow its TypeScript, and so do js/networks.mjs, js/node.mjs and js/worker.mjs.
+  Its generated test pieces are in crates/homr-core/tests/data/pages.
 - relieur (https://github.com/papoteur-mga/relieur), Apache License 2.0, by Papoteur and contributors, through homr's
   relieur.py: crates/homr-core/src/relieur.rs, changed.
 - OpenCV 5.1.0 (https://github.com/opencv/opencv), Apache License 2.0, copyrights in

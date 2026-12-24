@@ -52,7 +52,7 @@ fn recorded_xml(page: &Path) -> String {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn whole_photos() {
     let sizes = on_all_pages(|page| {
         let recorded = Stage::load(page, "pageXml");
@@ -147,7 +147,7 @@ fn joined(pages: &[Element]) -> String {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn pairs_of_photos() {
     let photos: Vec<Element> = recorded_pages()
         .iter()

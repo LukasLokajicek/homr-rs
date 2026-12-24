@@ -33,7 +33,7 @@ fn staffs_in_order(systems: &[MultiStaff]) -> Vec<&Staff> {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn prepares_staff_images_like_homr() {
     let counts = on_all_pages(|folder| {
         let page = page(folder);
@@ -63,7 +63,7 @@ fn prepares_staff_images_like_homr() {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn reads_pages_like_homr() {
     let symbols = on_all_pages(|folder| {
         let page = page(folder);
@@ -96,7 +96,7 @@ fn reads_pages_like_homr() {
 
 /// All recorded staffs are grand staffs. Taken for single ones, they must lose the lower staff.
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn leaves_out_the_lower_staff_of_single_staffs() {
     let folder = &homr_testdata::recorded_pages()[0];
     let mut page = page(folder);

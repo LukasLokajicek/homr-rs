@@ -12,7 +12,7 @@ use crate::staff_relations::relate_staffs;
 use crate::system_repair::repair_systems;
 use crate::xml::Element;
 use crate::*;
-use homr_cv::{transform_point, Matrix};
+use homr_cv::transform_point;
 use std::cell::Cell;
 
 /// The steps of reading a page.
@@ -34,7 +34,8 @@ pub trait Monitor {
     }
 
     /// Called before each part of a stage: the segmentation has one for each tile, the parsing one for each staff, the
-    /// other stages have one.
+    /// other stages have one. A flattened page on which no staffs are found is read again as given: the stages from
+    /// `Prepare` on then come a second time.
     fn progress(&self, _stage: Stage, _done: usize, _total: usize) {}
 }
 
@@ -42,7 +43,8 @@ impl Monitor for () {}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOptions {
-    /// Straightens photos of pages first. Without it, results are those of native homr.
+    /// Straightens photos of pages first, by the edges of the paper or else by the staff lines. Without it, results are
+    /// those of native homr.
     pub straighten: bool,
 }
 
@@ -61,6 +63,8 @@ pub struct PageInfo {
     pub staff_space: f64,
     /// The corners of the sheet in the page as given, if it was straightened.
     pub straightened: Option<Corners>,
+    /// Whether the page was flattened by its staff lines instead.
+    pub unbent: bool,
     /// Seconds each stage took; none for a page without staffs.
     pub seconds: Vec<(Stage, f64)>,
     /// Where each line of music is on the page as given, from top to bottom, with the measure that starts it.
@@ -81,11 +85,15 @@ impl<M: Monitor> Stages<'_, M> {
         self.monitor.progress(stage, 0, 1);
     }
 
-    /// The time since the last stage ended goes to this one.
+    /// The time since the last stage ended goes to this one, also if it is done again.
     fn end(&mut self, stage: Stage) {
         let now = self.monitor.now();
-        self.seconds.push((stage, now - self.started));
+        let seconds = now - self.started;
         self.started = now;
+        match self.seconds.iter_mut().find(|(before, _)| *before == stage) {
+            Some((_, sum)) => *sum += seconds,
+            None => self.seconds.push((stage, seconds)),
+        }
     }
 }
 
@@ -122,18 +130,33 @@ impl<N: Networks, M: Monitor> Networks for Counted<'_, N, M> {
     }
 }
 
-/// Takes points of a prepared page back to the page as given. `to_photo` is of the straightened page, if it was
-/// straightened.
-pub fn undo_prepare(prepared: &Prepared, to_photo: Option<Matrix>) -> PointMapping<'static> {
+/// Takes points of a prepared page back to the page as given. `to_photo` does so from the straightened page,
+/// if it was straightened.
+pub fn undo_prepare(prepared: &Prepared, to_photo: Option<PointMapping<'static>>) -> PointMapping<'static> {
     let size = (prepared.preprocessed.width, prepared.preprocessed.height);
     let mut steps: Vec<PointMapping> = vec![
         Box::new(undo_resize(prepared.cropped_size, size)),
         Box::new(undo_crop(prepared.top_left.x as f64, prepared.top_left.y as f64)),
     ];
-    if let Some(to_photo) = to_photo {
-        steps.push(Box::new(move |(x, y)| transform_point(&to_photo, x, y)));
-    }
+    steps.extend(to_photo);
     chain(steps)
+}
+
+/// A page brought nearer to a scan.
+struct Flat {
+    image: Image,
+    to_photo: PointMapping<'static>,
+    corners: Option<Corners>,
+}
+
+/// Straightens a page by the edges of the paper or, where these are not found, by its staff lines.
+fn flatten(page: &Image) -> Option<Flat> {
+    if let Some(Straightened { image, corners, to_photo }) = straighten(page) {
+        let to_photo = Box::new(move |(x, y)| transform_point(&to_photo, x, y));
+        return Some(Flat { image, to_photo, corners: Some(corners) });
+    }
+    let Unbent { image, to_photo } = unbend(page)?;
+    Some(Flat { image, to_photo: Box::new(move |point| to_photo.point_in_photo(point)), corners: None })
 }
 
 /// The median distance between staff lines on the page as given, measured in the middle of each staff.
@@ -156,17 +179,37 @@ pub async fn read_page(
     inherited: &[Option<TimeSignature>],
 ) -> Result<(Element, PageInfo), Error> {
     let mut stages = Stages { monitor, started: monitor.now(), seconds: Vec::new() };
-    let mut straightened = None;
+    let mut flat = None;
     if options.straighten {
         stages.start(Stage::Straighten);
-        straightened = straighten(page);
+        flat = flatten(page);
         stages.end(Stage::Straighten);
     }
+    let unbent = flat.as_ref().is_some_and(|f| f.corners.is_none());
+    match read_flattened(page, flat, networks, &mut stages, inherited).await {
+        // The shape found may have been wrong, and the page may be read as it is.
+        Err(Error::NoStaffs) if unbent => {
+            stages.end(Stage::Staffs);
+            read_flattened(page, None, networks, &mut stages, inherited).await
+        }
+        read => read,
+    }
+}
 
+/// Reads a page from its flattened picture, or as it is without one.
+async fn read_flattened<M: Monitor>(
+    page: &Image,
+    flat: Option<Flat>,
+    networks: &impl Networks,
+    stages: &mut Stages<'_, M>,
+    inherited: &[Option<TimeSignature>],
+) -> Result<(Element, PageInfo), Error> {
+    let monitor = stages.monitor;
     stages.start(Stage::Prepare);
-    let prepared = prepare(straightened.as_ref().map_or(page, |s| &s.image))?;
-    let to_page = undo_prepare(&prepared, straightened.as_ref().map(|s| s.to_photo));
-    let corners = straightened.map(|s| s.corners);
+    let prepared = prepare(flat.as_ref().map_or(page, |f| &f.image))?;
+    let straightened = flat.as_ref().and_then(|f| f.corners);
+    let unbent = flat.is_some() && straightened.is_none();
+    let to_page = undo_prepare(&prepared, flat.map(|f| f.to_photo));
     stages.end(Stage::Prepare);
 
     let Prepared { image, preprocessed, .. } = prepared;
@@ -196,8 +239,8 @@ pub async fn read_page(
     let quarters = count_quarters(&xml, inherited);
     stages.end(Stage::MusicXml);
 
-    let seconds = stages.seconds;
-    Ok((xml, PageInfo { staves, staff_space: space, straightened: corners, seconds, lines, quarters }))
+    let seconds = std::mem::take(&mut stages.seconds);
+    Ok((xml, PageInfo { staves, staff_space: space, straightened, unbent, seconds, lines, quarters }))
 }
 
 /// A piece, read page by page.

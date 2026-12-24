@@ -39,7 +39,7 @@ impl Monitor for Watch {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn whole_photos_give_homrs_music_xml() {
     use Stage::*;
     let notes = on_all_pages(|folder| {
@@ -110,7 +110,7 @@ fn a_blank_page_alone_gives_no_piece() {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn joins_pages_and_skips_blank_ones() {
     let pages = recorded_pages();
     let blank = Image::filled(600, 800, 3, 255);
@@ -162,7 +162,7 @@ fn points_go_back_through_the_straightening() {
 
     let straight = straighten(&photo).expect("a clear sheet");
     let prepared = prepare(&straight.image).unwrap();
-    let to_photo = undo_prepare(&prepared, Some(straight.to_photo));
+    let to_photo = undo_prepare(&prepared, Some(Box::new(move |(x, y)| straight.point_in_photo(x, y))));
     let page = &prepared.preprocessed;
     let mut found = 0;
     for contour in homr_cv::find_external_contours(&homr_cv::threshold_binary_inv(page, 100, 255)) {

@@ -138,3 +138,32 @@ fn shrinking() {
         assert_eq!(resize_area(&image(&c["input"]), expected.width, expected.height), expected, "area {i}");
     }
 }
+
+/// `warp_cubic` is not OpenCV's, but between its pixels an image must come out as from the perspective warp.
+#[test]
+fn warp_cubic_like_the_perspective_one() {
+    let (w, h) = (97, 61);
+    let image = Image::new(w, h, 1, (0..w * h).map(|i| (i * i % 251) as u8).collect());
+    let back = [0.9, 0.05, 3.3, -0.04, 0.8, 5.7, 0.0, 0.0, 1.0];
+    let expected = warp_perspective_cubic(&image, &back, 90, 60);
+    let place = |x: usize, y: usize| {
+        let (x, y) = transform_point(&back, x as f64, y as f64);
+        (x as f32, y as f32)
+    };
+    let warped = warp_cubic(&image, 90, 60, place);
+    let mut compared = 0;
+    for (i, (a, b)) in warped.data.iter().zip(&expected.data).enumerate() {
+        let (x, y) = place(i % 90, i / 90);
+        if x >= 1.0 && y >= 1.0 && x < (w - 3) as f32 && y < (h - 3) as f32 {
+            assert!(a.abs_diff(*b) <= 1, "{a} instead of {b} at {x} {y}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 3000, "{compared}");
+    // Beyond the edges the image goes on.
+    let beyond =
+        warp_cubic(&Image::filled(9, 9, 1, 77), 5, 5, |x, y| (x as f32 * 50.0 - 100.0, y as f32 * 50.0 - 100.0));
+    assert!(beyond.data.iter().all(|&v| v == 77));
+    assert_eq!(warp_cubic(&Image::filled(9, 9, 1, 77), 5, 5, |_, _| (f32::NAN, f32::NAN)).data, [77; 25]);
+    assert_eq!(warp_cubic(&Image::filled(3, 9, 1, 77), 2, 2, |_, _| (0.0, 0.0)).data, [0; 4]);
+}

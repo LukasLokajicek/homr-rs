@@ -3,12 +3,13 @@
 mod common;
 use common::*;
 use homr_core::layout::*;
+use homr_core::model::{MultiStaff, Staff, StaffPoint};
 use homr_core::music_xml_generator::TimeSignature;
-use homr_core::point_mapping::{chain, undo_crop, undo_resize};
+use homr_core::point_mapping::{chain, undo_crop, undo_resize, PointF};
 use homr_core::xml::{parse, Element};
 use homr_core::Image;
 use homr_testdata::{Record, Stage};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The recorded cases, each with its values.
 fn cases<const N: usize>(name: &str) -> Vec<[Record<'static>; N]> {
@@ -124,9 +125,23 @@ fn makes_strips_of_a_large_picture_smaller_and_reads_gray_ones() {
     assert_eq!(strips_of(&Image::new(0, 0, 3, Vec::new()), &[line(0, 0.5, 0.05)]), []);
 }
 
+/// The top staff of a bent page is an arc on the photo, whose middle is lower than its ends.
+#[test]
+fn bounds_of_a_bent_staff() {
+    let point = |x| StaffPoint::new(x, vec![200.0, 210.0, 220.0, 230.0, 240.0], 0.0).unwrap();
+    let staff = Staff::new(vec![point(100.0), point(900.0)]).unwrap();
+    let (top, bottom, left, right) = (staff.min_y, staff.max_y, staff.min_x, staff.max_x);
+    let middle = (left + right) / 2.0;
+    let half = (right - left) / 2.0;
+    let arc = |(x, y): PointF| (x, y + 100.0 * (1.0 - ((x - middle) / half).powi(2)));
+    let bounds = system_bounds(&[MultiStaff::new(vec![Arc::new(staff)], Vec::new(), true)], arc, 1000, 1000);
+    assert_close(bounds[0].top, top / 1000.0, 1e-9, "top");
+    assert_close(bounds[0].bottom, (bottom + 100.0) / 1000.0, 1e-9, "bottom");
+}
+
 /// As homr-web's processImage.ts puts them together, with the staffs of real photos.
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn lines_of_whole_photos() {
     let lines = on_all_pages(|page| {
         let systems = Stage::load(page, "repaired");

@@ -254,3 +254,28 @@ pub fn time_signature_length((beats, beat_type): &TimeSignature) -> Option<Fract
     let whole = |text: &str| text.trim().parse::<i32>().ok().map(i64::from);
     Fraction::checked(whole(beats)?, whole(beat_type)?).filter(|&length| length > Fraction::ZERO)
 }
+
+/// homr's tests/test_music_xml_generator.py.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split<const N: usize>(chord: [&'static str; N]) -> Vec<Vec<String>> {
+        let parts = split_mixed_chord(chord.map(EncodedSymbol::new).to_vec());
+        parts.iter().map(|part| part.iter().map(|s| s.rhythm.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn signs_go_before_the_notes_and_bar_lines_after() {
+        let parts = split(["barline", "timeSignature/4", "note_4", "keySignature_1", "clef_G2", "rest_4"]);
+        let expected: [&[&str]; 5] =
+            [&["clef_G2"], &["keySignature_1"], &["timeSignature/4"], &["note_4", "rest_4"], &["barline"]];
+        assert_eq!(parts, expected);
+    }
+
+    #[test]
+    fn chords_of_one_kind_stay_whole() {
+        assert_eq!(split(["clef_G2", "clef_F4"]), [["clef_G2", "clef_F4"]]);
+        assert_eq!(split(["note_4", "rest_4"]), [["note_4", "rest_4"]]);
+    }
+}

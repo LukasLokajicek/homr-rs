@@ -48,7 +48,7 @@ fn check(page: &Path) -> bool {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn prepares_pages_like_homr() {
     let pages = recorded_pages();
     let next = AtomicUsize::new(0);

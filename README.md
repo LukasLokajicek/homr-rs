@@ -2,7 +2,7 @@
 
 [homr](https://github.com/liebharc/homr) (commit `a48efea`), optical music recognition, in Rust: everything around its neural networks, for the browser as WASM and without OpenCV. The networks stay in onnxruntime.
 
-It reads whole pieces, page by page: straighten the photo (not in homr, can be turned off), crop, resize, contrast, segmentation, staffs, systems, symbols, MusicXML. JavaScript only decodes the pictures and runs the networks.
+It reads whole pieces, page by page: straighten the photo, also of a bent page (not in homr, can be turned off), crop, resize, contrast, segmentation, staffs, systems, symbols, MusicXML. JavaScript only decodes the pictures and runs the networks.
 
 | Crate | What it holds |
 |---|---|
@@ -49,8 +49,10 @@ node --test js/networks.test.mjs
 ```
 
 - `homr-cv` is compared with answers of OpenCV 5.1.0 and Pillow 13.0.0 to random inputs. `tools/make_*cv*_cases.py` and `tools/make_polygon_cases.py` make them.
-- `homr-core` is compared with native homr on random and made-up cases, made by the other scripts in `tools/`, and with recordings of native homr on whole photos, made by [homr-web](https://github.com/claudiamatosa/homr-web)'s `reference/record_stages.py`. The photos are private, so the recordings and all cases made from them are not in the repository, and `cargo test` lists the tests that need them as ignored. `docs/PORTING.md` says how to make them from other photos. `HOMR_RECORDINGS` says where the recordings are; without any, these tests fail. Each step is tested on its own, and `tests/process_image.rs` reads whole pages with the recorded answers of the networks.
+- `homr-core` is compared with native homr on random and made-up cases, made by the other scripts in `tools/`, and with recordings of native homr on whole photos, made by [homr-web](https://github.com/claudiamatosa/homr-web)'s `reference/record_stages.py`. The photos are under a non-commercial licence, so the recordings and all cases made from them are not in the repository, and `cargo test` lists the tests that need them as ignored. `docs/PORTING.md` says how to make them from other photos. `HOMR_RECORDINGS` says where the recordings are; without any, these tests fail. Each step is tested on its own, and `tests/process_image.rs` reads whole pages with the recorded answers of the networks.
 - `tests/other_pages.rs` does so with pages other than piano music, which are in the repository: a quartet, a hidden violin and rests of several measures. `tools/make_other_pages.py` makes them from a scan in the public domain (`tests/data/pages/SOURCE.md`).
+- `tests/homr_tests.rs` has homr's own tests of what is ported: `tools/make_homr_test_cases.py` runs them and writes down what they give homr's functions and what these answer; others are written in Rust, those for inner functions in `mod tests` beside them.
+- `tests/known_pieces.rs` reads homr-web's generated test pieces and compares the notes with the right ones. `tools/make_known_pieces.py` makes them.
 - `tools/check_whole_pages.py` reads recorded photos with the real networks in Node and compares the MusicXML with native homr's.
 - `tools/check_decoder_loop.py` compares the decoder made by `tools/make_decoder_loop.py` with homr's. Run it after each update of onnxruntime.
 

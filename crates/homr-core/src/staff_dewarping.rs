@@ -225,3 +225,35 @@ pub fn dewarp_staff_image(image: &Image, staff: &Staff) -> StaffDewarping {
     let transform = PiecewiseAffineTransform::estimate(&with_edges(&span, image), &with_edges(&optimal, image));
     StaffDewarping { transform: transform.ok() }
 }
+
+/// homr's tests/test_point_mapping.py.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_go_there_and_back() {
+        let source = [(0, 0), (100, 0), (200, 0), (0, 100), (100, 100), (200, 100), (0, 200), (200, 200)]
+            .map(|(x, y)| (x as f32, y as f32));
+        let mut bent = source;
+        bent[4] = (110.0, 120.0);
+        let transform = PiecewiseAffineTransform::estimate(&source, &bent).ok().unwrap();
+        let mut moved = 0;
+        for point in [(50.0, 50.0), (130.0, 90.0), (20.0, 170.0), (150.0, 150.0)] {
+            let there = transform.transform_point(point);
+            let back = transform.inverse_transform_point(there);
+            assert!((back.0 - point.0).abs() < 5e-4 && (back.1 - point.1).abs() < 5e-4, "{point:?}: {back:?}");
+            moved += (there != point) as usize;
+        }
+        assert!(moved > 2);
+    }
+
+    #[test]
+    fn points_outside_stay() {
+        let source = [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0)];
+        let transform =
+            PiecewiseAffineTransform::estimate(&source, &source.map(|(x, y)| (x + 5.0, y + 5.0))).ok().unwrap();
+        assert_eq!(transform.inverse_transform_point((50.0, 50.0)), (45.0, 45.0));
+        assert_eq!(transform.inverse_transform_point((500.0, 500.0)), (500.0, 500.0));
+    }
+}

@@ -11,57 +11,12 @@ networks and the MusicXML. Run with a Python that has homr a48efea, its models a
 
 Usage: python tools/make_other_pages.py <homr-web folder> <empty folder for the full recordings>"""
 import json
-import sys
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pypdfium2
 
-web, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-data = Path(__file__).resolve().parent.parent / "crates/homr-core/tests/data/pages"
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(web / "reference"))
-sys.argv = ["record_stages.py", "", "", str(work)]
-import record_stages as recording  # noqa: E402
-
-import homr.number_recognition as numbers  # noqa: E402
-
-
-class Session:
-    """The number network, which record_stages.py does not record."""
-
-    def __init__(self, session):
-        self.session = session
-
-    def run(self, names, inputs):
-        scores = self.session.run(names, inputs)
-        crops = np.round(inputs["crops"][:, 0] * 255).astype(np.uint8)
-        # As one value, or a single call would look like a list of them.
-        recording.record("numbers", calls={"call": [crops, *scores]})
-        return scores
-
-
-make_reader = numbers.NumberReader.__init__
-
-
-def make_recorded_reader(self, *args, **kwargs):
-    make_reader(self, *args, **kwargs)
-    self.session = Session(self.session)
-
-
-numbers.NumberReader.__init__ = make_recorded_reader
-recording.install()
-
-
-def read(name, picture):
-    """Lets homr read a page. Returns the folder of its recording."""
-    (work / name).mkdir(parents=True)
-    cv2.imwrite(str(work / name / "page.png"), picture)
-    recording.OUT = work / name / "recording"
-    recording.state.update(page=0, stages={}, recorders={})
-    recording.run_homr.read(work / name, recording.OUT / "piece.musicxml")
-    return recording.OUT / "1"
+from homr_recording import keep, read, web
 
 
 def staffs_of(folder):
@@ -79,7 +34,7 @@ document = pypdfium2.PdfDocument(str(web / "corpus/real/rieding-op35/score.pdf")
 scans, strips = [], []
 for number in range(2):
     scan = cv2.cvtColor(np.array(document[number].render(scale=150 / 72).to_pil().convert("RGB")), cv2.COLOR_RGB2BGR)
-    systems = staffs_of(read(f"scan{number + 1}", scan))
+    systems = staffs_of(read(f"scan{number + 1}", [scan]) / "1")
     scans.append((scan, systems))
     for left, right, top, bottom, unit, is_grand in [staff for system in systems for staff in system]:
         if not is_grand:
@@ -143,48 +98,10 @@ def without_violin():
     return page
 
 
-def keep(folder, name):
-    """Copies what the test needs of a recording."""
-    wanted = {"prepare": ["input"], "groups": ["probabilities"], "staffImages": ["encoderInput", "decoded"],
-              "pageXml": ["xml"], "numbers": ["calls"]}
-    masks = ["stems_rests", "notehead", "clefs_keys", "staff", "symbols"]
-    (data / name).mkdir(parents=True, exist_ok=True)
-    for stage in ["segmentation", *wanted]:
-        if stage == "numbers" and not (folder / "numbers.json").exists():
-            values, arrays = {"calls": []}, {}
-        else:
-            values, arrays = json.loads((folder / f"{stage}.json").read_text()), np.load(folder / f"{stage}.npz")
-        if stage == "segmentation":
-            values = {"result": {mask: values["result"][mask] for mask in masks}}
-        else:
-            values = {field: values[field] for field in wanted[stage]}
-        if stage in ("groups", "numbers"):
-            # A list also when there was one call only
-            field = wanted[stage][0]
-            values = {field: values[field] if isinstance(values[field], list) else [values[field]]}
-        if stage == "numbers":
-            values = {"calls": [call["call"] for call in values["calls"]]}
-        used = {}
-
-        def collect(value):
-            if isinstance(value, dict) and "array" in value:
-                name = value["array"]
-                used[name] = arrays[name]
-            elif isinstance(value, (dict, list)):
-                for v in value.values() if isinstance(value, dict) else value:
-                    collect(v)
-
-        collect(values)
-        text = json.dumps(values, separators=(",", ":"))
-        (data / name / f"{stage}.json").write_text(text, encoding="utf8", newline="\n")
-        np.savez_compressed(data / name / f"{stage}.npz", **used)
-    print(name, sum(f.stat().st_size for f in (data / name).iterdir()), "bytes")
-
-
 pages = {
     "quartet": stack([1, 2, 3, 4, 5, 6, 7, 0], [-25, -25, -25, 45] * 2, [(0, 3), (4, 7)]),
     "hidden": without_violin(),
     "rests": stack([1, 2, 3, 4, 5, 6], [30] * 6, [], put_rests),
 }
 for name, page in pages.items():
-    keep(read(name, page), name)
+    keep(read(name, [page]) / "1", name)

@@ -1,4 +1,8 @@
-# Pages which are not piano music
+# Pages
+
+`triplets`, `two-pages` and `two-voices` are made by `tools/make_known_pieces.py` from homr-web's generated test pieces (https://github.com/claudiamatosa/homr-web, `corpus/pieces`, AGPL-3.0 as the whole repository), whose melodies are, as it says, traditional or written for these tests. `answer.musicxml` is copied from there, and `homr.musicxml` is what native homr `a48efea` read.
+
+## Pages which are not piano music
 
 Made by `tools/make_other_pages.py` from the first two pages of one scan, and read by native homr `a48efea`.
 

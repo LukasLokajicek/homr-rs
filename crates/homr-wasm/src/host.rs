@@ -22,7 +22,10 @@ export interface Host {
   ): Promise<Tensor[]>;
   /** Runs the encoder on the image of a staff, and the decoder on what it gives. */
   readStaff(image: Tensor): Promise<DecodedStaff>;
-  /** Called before each part of a stage: the segmentation has tiles, the parsing staffs, the others one part. */
+  /**
+   * Called before each part of a stage: the segmentation has tiles, the parsing staffs, the others one part. The stages
+   * from 'prepare' on come a second time if a flattened page is read again as given.
+   */
   progress(stage: Stage, done: number, total: number): void;
 }
 "#;

@@ -158,3 +158,53 @@ pub fn warp_perspective_cubic(image: &Image, back: &Matrix, width: usize, height
     }
     out
 }
+
+/// A gray image made of points of another one, with the interpolation of `warp_perspective_cubic`. `place` says where
+/// a pixel of the new image is in the old one, which is taken to go on beyond its edges. Not a function of OpenCV.
+pub fn warp_cubic(image: &Image, width: usize, height: usize, place: impl Fn(usize, usize) -> (f32, f32)) -> Image {
+    assert_eq!(image.channels, 1);
+    let mut out = Image::filled(width, height, 1, 0);
+    if image.width < 4 || image.height < 4 {
+        return out;
+    }
+    // Four pixels around each point must exist.
+    let limits = [image.width, image.height].map(|size| (size - 3) as f32);
+    // Unlike `clamp`, takes NaN to a pixel that exists.
+    let within = |v: f32, limit: f32| {
+        if v > 1.0 {
+            if v < limit {
+                v
+            } else {
+                limit
+            }
+        } else {
+            1.0
+        }
+    };
+    let warp_row = |y: usize, target: &mut [u8]| {
+        for (block, targets) in target.chunks_mut(4).enumerate() {
+            let mut places = [[1f32; 4]; 2];
+            for n in 0..targets.len() {
+                let (px, py) = place(4 * block + n, y);
+                (places[0][n], places[1][n]) = (within(px, limits[0]), within(py, limits[1]));
+            }
+            let [px, py] = places;
+            let wx = cubic(px.map(|v| v - v as i32 as f32));
+            let wy = cubic(py.map(|v| v - v as i32 as f32));
+            for (n, target) in targets.iter_mut().enumerate() {
+                let start = (py[n] as usize - 1) * image.width + px[n] as usize - 1;
+                let mut columns = F32x4::all(0.0);
+                for (r, wy) in wy.iter().enumerate() {
+                    let pixels = F32x4::from_bytes(load(&image.data, start + r * image.width));
+                    columns = columns + pixels * F32x4::all(wy[n]);
+                }
+                let [a, b, c, d] = columns.values();
+                *target = round(a * wx[0][n] + b * wx[1][n] + c * wx[2][n] + d * wx[3][n]);
+            }
+        }
+    };
+    for y in 0..height {
+        on_its_own(|| warp_row(y, out.row_mut(y)));
+    }
+    out
+}

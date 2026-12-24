@@ -62,9 +62,12 @@ pub fn line_starts(page: &Element) -> Vec<usize> {
 }
 
 /// The lowest and the highest value.
-fn range(values: [f64; 4]) -> (f64, f64) {
-    (values.into_iter().fold(f64::INFINITY, f64::min), values.into_iter().fold(f64::NEG_INFINITY, f64::max))
+fn range(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    values.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)))
 }
+
+/// The edges of a staff are followed in this many steps.
+const EDGE_STEPS: usize = 32;
 
 /// Where the top staff of each system is on a page of `width` times `height`. `to_page` maps from the picture the
 /// staffs were found in to the page as given.
@@ -76,11 +79,11 @@ pub fn system_bounds(
 ) -> Vec<Bounds> {
     let bounds = |system: &MultiStaff| {
         let staff = system.staffs.first()?;
-        // All four corners: on the photo of a page that was straightened, the staff may be tilted.
-        let (x, y) = ([staff.min_x, staff.max_x], [staff.min_y, staff.max_y]);
-        let corners = [(x[0], y[0]), (x[1], y[0]), (x[1], y[1]), (x[0], y[1])].map(&to_page);
-        let (left, right) = range(corners.map(|c| c.0));
-        let (top, bottom) = range(corners.map(|c| c.1));
+        // All along the staff: on the photo of a page that was flattened, it may be tilted or bent.
+        let across = (0..=EDGE_STEPS).map(|i| staff.min_x + (staff.max_x - staff.min_x) * i as f64 / EDGE_STEPS as f64);
+        let edge: Vec<PointF> = across.flat_map(|x| [(x, staff.min_y), (x, staff.max_y)]).map(&to_page).collect();
+        let (left, right) = range(edge.iter().map(|p| p.0));
+        let (top, bottom) = range(edge.iter().map(|p| p.1));
         let (width, height) = (width as f64, height as f64);
         Some(Bounds { top: top / height, bottom: bottom / height, left: left / width, right: right / width })
     };

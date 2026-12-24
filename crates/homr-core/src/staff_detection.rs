@@ -676,3 +676,95 @@ pub fn detect_staff(
     staffs.sort_by(|a, b| compare(a.min_y, b.min_y));
     Ok(staffs)
 }
+
+/// homr's tests/test_staff_detection.py. tests/homr_tests.rs has the one for clefs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StaffPoint;
+
+    fn bounds(center: (f64, f64), size: (f64, f64)) -> RotatedBoundingBox {
+        let ((x, y), (half_width, half_height)) = (center, (size.0 / 2.0, size.1 / 2.0));
+        let corners = [(-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0)];
+        let contour: Vec<Point> = corners
+            .iter()
+            .map(|(dx, dy)| Point { x: (x + dx * half_width) as i32, y: (y + dy * half_height) as i32 })
+            .collect();
+        RotatedBoundingBox::new(homr_cv::RotatedRect { center, size, angle: 0.0 }, contour.into(), 0)
+    }
+
+    /// A staff with lines 10 pixels apart and one piece for each line.
+    fn raw_staff(left: f64, right: f64, top: f64) -> RawStaff {
+        let line = |i| bounds(((left + right) / 2.0, top + 10.0 * i as f64), (right - left, 2.0));
+        let lines: Vec<_> = (0..5).map(|i| StaffLineSegment::new(vec![line(i)])).collect();
+        let anchor = StaffAnchor::new(lines.clone(), bounds((left + 10.0, top + 20.0), (20.0, 40.0)));
+        RawStaff::new(StaffDraft { lines, anchors: vec![Rc::new(anchor)] })
+    }
+
+    fn ink(size: (usize, usize), places: &[Range<usize>]) -> Image {
+        let mut ink = Image::filled(size.0, size.1, 1, 0);
+        for y in 100..141 {
+            places.iter().for_each(|x| ink.data[y * size.0 + x.start..y * size.0 + x.end].fill(1));
+        }
+        ink
+    }
+
+    #[test]
+    fn staffs_in_a_row_with_ink_between_them_are_one() {
+        let staffs = vec![
+            raw_staff(100.0, 500.0, 100.0),
+            raw_staff(600.0, 1500.0, 100.0),
+            raw_staff(100.0, 500.0, 300.0),
+            raw_staff(600.0, 1500.0, 310.0),  // moved by a line
+            raw_staff(1800.0, 2500.0, 100.0), // of the next page
+        ];
+        // A clef covers the gap of the first row, that of the second is empty.
+        let (ink, none) = (ink((2600, 400), &[490..610]), Image::filled(2600, 400, 1, 0));
+        let merged = merge_staffs_in_same_row(staffs, &[&ink, &none]);
+        assert_eq!(merged.len(), 4);
+        let first = merged.iter().find(|s| s.min_y < 200.0 && s.max_x < 1600.0).unwrap();
+        assert!((first.min_x - 100.0).abs() <= 2.0 && (first.max_x - 1500.0).abs() <= 2.0);
+    }
+
+    #[test]
+    fn staffs_of_two_pages_stay_apart() {
+        let (ink, none) = (ink((1600, 200), &[100..501, 600..1501]), Image::filled(1600, 200, 1, 0));
+        let staffs = vec![raw_staff(100.0, 500.0, 100.0), raw_staff(600.0, 1500.0, 100.0)];
+        assert_eq!(merge_staffs_in_same_row(staffs, &[&ink, &none]).len(), 2);
+    }
+
+    /// Staffs by their left and right end and their top line, after those of the next page are gone.
+    fn without_neighbors(staffs: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+        let staff = |&(left, right, top): &(f64, f64, f64)| {
+            let lines: Vec<f64> = (0..5).map(|i| top + 10.0 * i as f64).collect();
+            Staff::new([left, right].map(|x| StaffPoint::new(x, lines.clone(), 0.0).unwrap()).to_vec()).unwrap()
+        };
+        filter_neighbor_page(staffs.iter().map(staff).collect()).iter().map(|s| (s.min_x, s.max_x, s.min_y)).collect()
+    }
+
+    #[test]
+    fn short_staffs_beside_the_page_are_left_out() {
+        let page = [(500.0, 1500.0, 100.0), (500.0, 1500.0, 300.0), (500.0, 1500.0, 500.0), (700.0, 1500.0, 700.0)];
+        assert_eq!(without_neighbors(&[&page[..], &[(100.0, 350.0, 300.0)]].concat()), page);
+    }
+
+    #[test]
+    fn of_two_pages_the_left_one_stays() {
+        let left = [100.0, 300.0, 500.0].map(|top| (100.0, 900.0, top));
+        let right = [150.0, 350.0, 550.0].map(|top| (1000.0, 1800.0, top));
+        assert_eq!(without_neighbors(&[left, right].concat()), left);
+    }
+
+    #[test]
+    fn pieces_of_a_line_are_joined_from_left_to_right() {
+        let pieces = [100.0, 50.0, 150.0].map(|x| bounds((x, 100.0), (40.0, 2.0)));
+        let lines = connect_staff_lines(pieces.iter().collect(), 5.0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].fragments.iter().map(|f| f.center().0).collect::<Vec<_>>(), [50.0, 100.0, 150.0]);
+    }
+
+    #[test]
+    fn an_empty_mask_has_no_lines() {
+        assert!(find_horizontal_lines(&Image::filled(20, 200, 1, 0), &(0..20), 10.0).is_empty());
+    }
+}

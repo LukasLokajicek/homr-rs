@@ -57,7 +57,7 @@ try {
     networks.free();
     if (process.stderr.isTTY) process.stderr.write('\r\x1b[K');
     const what = page.staves
-      ? `${page.staves} staffs in ${page.lines.length} systems, ${page.straightened ? 'straightened' : 'as it is'}`
+      ? `${page.staves} staffs in ${page.lines.length} systems, ${page.straightened ? 'straightened' : page.unbent ? 'flattened' : 'as it is'}`
       : 'no staffs, skipped';
     console.error(`${basename(path)}: ${what}, ${seconds(started)} s`);
     if (args.timings) {

@@ -34,6 +34,7 @@ pub mod symbols;
 pub mod system_repair;
 pub mod transformer;
 pub mod triplet_restoration;
+mod unbend;
 pub mod xml;
 
 pub use autocrop::autocrop;
@@ -45,3 +46,4 @@ pub use process_image::{read_page, undo_prepare, Monitor, PageInfo, Piece, ReadO
 pub use segmentation::segment;
 pub use single_staffs::{clean_predictions, detect_single_staffs, find_bar_lines, staffs_from_symbols};
 pub use straighten::{find_paper, straighten, Corners, NotStraightened, Straightened};
+pub use unbend::{unbend, Bend, Unbent};

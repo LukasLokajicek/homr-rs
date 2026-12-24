@@ -390,3 +390,58 @@ pub fn repair_systems(staffs: Vec<MultiStaff>) -> Result<Vec<MultiStaff>, Error>
         Some(wanted) => drop_single_staff_at_end(repaired, &wanted),
     })
 }
+
+/// Those tests of homr's tests/test_staff_parsing.py which look at a single step. tests/homr_tests.rs has the others.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StaffPoint;
+
+    fn staff_at(x: f64, number: usize) -> Staff {
+        let lines = (0..5).map(|line| (100 * number + 10 * line) as f64).collect();
+        Staff::new(vec![StaffPoint::new(x, lines, 0.0).unwrap()]).unwrap()
+    }
+
+    fn staff(number: usize, is_grandstaff: bool) -> Staff {
+        Staff { is_grandstaff, ..staff_at(0.0, number) }
+    }
+
+    fn system(staffs: impl IntoIterator<Item = Staff>) -> MultiStaff {
+        MultiStaff::new(staffs.into_iter().map(Arc::new).collect(), Vec::new(), false)
+    }
+
+    fn assert_stays(page: Vec<MultiStaff>) {
+        let after = unify_grand_staffs(page.clone()).unwrap();
+        assert_eq!(after.len(), page.len());
+        for (a, b) in after.iter().zip(&page) {
+            assert!(a.staffs.len() == b.staffs.len() && a.staffs.iter().zip(&b.staffs).all(|(a, b)| Arc::ptr_eq(a, b)));
+        }
+    }
+
+    #[test]
+    fn staffs_that_do_not_overlap_are_no_grand_staff() {
+        let voice_and_piano = || system([staff(0, false), staff(1, true)]);
+        let odd = system([staff(4, false), staff(5, false), staff_at(500.0, 6)]);
+        assert_stays(vec![voice_and_piano(), voice_and_piano(), odd]);
+    }
+
+    #[test]
+    fn a_page_without_a_most_common_layout_stays() {
+        let grand = staff(0, false).merge(&staff(1, false)).unwrap();
+        assert_stays(vec![system([grand]), system([staff(2, false), staff(3, false)])]);
+    }
+
+    #[test]
+    fn a_grand_staff_without_the_lines_of_two_is_not_split() {
+        let mut page: Vec<_> = (0..3).map(|i| system([staff(2 * i, false), staff(2 * i + 1, false)])).collect();
+        page.push(system([staff(6, true)]));
+        assert_stays(page);
+    }
+
+    #[test]
+    fn a_mix_of_single_and_grand_staffs_is_preferred() {
+        let grand = [false, true, false, true, false, false, false, true];
+        let page: Vec<_> = grand.into_iter().enumerate().map(|(i, is_grand)| system([staff(i, is_grand)])).collect();
+        assert_eq!(common_layout(&page, &mixed_layouts(&page)).unwrap(), Some(vec![false, true]));
+    }
+}

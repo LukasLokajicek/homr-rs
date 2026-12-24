@@ -211,3 +211,18 @@ fn detects_staffs_on_made_up_pages() {
         same(symbols.flatten().collect(), case("symbols").f64(), "symbols");
     }
 }
+
+#[test]
+fn says_when_a_page_has_no_staff() {
+    let blank = || Image::new(640, 640, 1, vec![0; 640 * 640]);
+    let page = InputPredictions {
+        original: blank(),
+        preprocessed: blank(),
+        clefs_keys: blank(),
+        notehead: blank(),
+        staff: blank(),
+        stems_rest: blank(),
+        symbols: blank(),
+    };
+    assert!(matches!(detect_single_staffs(&page), Err(homr_core::Error::NoStaffs)));
+}

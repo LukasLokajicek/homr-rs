@@ -153,7 +153,7 @@ fn check(page: &Path) -> Seen {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn recorded_objects() {
     let mut total = Seen::default();
     for seen in on_all_pages(check) {
@@ -170,7 +170,7 @@ fn recorded_objects() {
 
 /// The boxes homr makes from the masks of a page.
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn boxes_of_masks() {
     let counts = on_all_pages(|page| {
         let filtered = Stage::load(page, "filtered");

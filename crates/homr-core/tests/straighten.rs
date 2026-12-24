@@ -71,7 +71,7 @@ fn made_up_photos() {
 }
 
 #[test]
-#[ignore = "needs recordings of private photos"]
+#[ignore = "needs recordings of photos"]
 fn recorded_photos() {
     let all = read_npz(&private_file("straighten.npz"));
     let mut count = 0;

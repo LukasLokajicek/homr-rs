@@ -307,3 +307,52 @@ pub async fn parse_staffs(
     }
     Ok(join_voices(&readings, &parts, &layout(largest)))
 }
+
+/// homr's tests/test_staff_parsing.py.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StaffPoint;
+
+    fn system(grand_staffs: &[bool]) -> MultiStaff {
+        let staff = |(i, &is_grandstaff): (usize, &bool)| {
+            let lines = (0..5).map(|line| (100 * i + 10 * line) as f64).collect();
+            let mut staff = Staff::new(vec![StaffPoint::new(0.0, lines, 0.0).unwrap()]).unwrap();
+            staff.is_grandstaff = is_grandstaff;
+            staff.into()
+        };
+        MultiStaff::new(grand_staffs.iter().enumerate().map(staff).collect(), Vec::new(), false)
+    }
+
+    #[test]
+    fn the_piano_alone_is_the_second_part() {
+        let parts = assign_parts(&[system(&[false, true]), system(&[true])]);
+        assert_eq!(parts, Some(vec![vec![0, 1], vec![1]]));
+    }
+
+    #[test]
+    fn one_of_two_voices_could_be_either() {
+        assert_eq!(assign_parts(&[system(&[false, false]), system(&[false])]), None);
+    }
+
+    fn rhythms(symbols: &[EncodedSymbol]) -> Vec<&str> {
+        symbols.iter().map(|s| &*s.rhythm).collect()
+    }
+
+    #[test]
+    fn a_hidden_staff_rests_in_every_measure() {
+        let shown = ["clef_G2", "note_8", "note_8", "barline", "note_4", "repeatEnd"].map(EncodedSymbol::new);
+        let hidden = measure_rests_like(&shown, true, Vec::new());
+        let expected =
+            ["measureRest", "chord", "measureRest", "barline", "measureRest", "chord", "measureRest", "repeatEnd"];
+        assert_eq!(rhythms(&hidden), expected);
+        assert_eq!(hidden[2].position, "lower");
+    }
+
+    #[test]
+    fn a_hidden_staff_has_its_own_clef_and_the_key_and_time_of_the_shown_one() {
+        let shown = ["clef_G2", "chord", "clef_F4", "keySignature_-1", "timeSignature/2", "note_4", "barline"];
+        let hidden = measure_rests_like(&shown.map(EncodedSymbol::new), false, vec![EncodedSymbol::new("clef_G2")]);
+        assert_eq!(rhythms(&hidden), ["clef_G2", "keySignature_-1", "timeSignature/2", "measureRest", "barline"]);
+    }
+}

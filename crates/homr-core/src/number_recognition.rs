@@ -356,3 +356,87 @@ pub async fn read_numbers(
     let kept = symbols.into_iter().enumerate().filter(|(i, _)| !dropped.contains(i));
     Ok(kept.map(|(_, symbol)| symbol).collect())
 }
+
+/// homr's tests/test_number_recognition.py. tests/homr_tests.rs has those which read a whole staff.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StaffPoint;
+
+    /// A staff with lines 12 pixels apart, or two below each other, by their top lines.
+    fn staff(tops: &[usize]) -> Staff {
+        let lines: Vec<f64> = tops.iter().flat_map(|top| (0..5).map(move |i| (top + 12 * i) as f64)).collect();
+        let points = (40..961).step_by(10).map(|x| StaffPoint::new(x as f64, lines.clone(), 0.0).unwrap());
+        Staff::new(points.collect()).unwrap()
+    }
+
+    fn picture() -> Image {
+        let mut picture = Image::filled(1000, 256, 1, 255);
+        (0..5).for_each(|i| picture.data[(100 + 12 * i) * 1000 + 40..][..921].fill(0));
+        picture
+    }
+
+    fn symbols(rhythms: &'static str) -> Vec<EncodedSymbol> {
+        rhythms.split(' ').map(EncodedSymbol::new).collect()
+    }
+
+    #[test]
+    fn the_staff_in_the_middle_counts() {
+        for tops in [&[100][..], &[20, 100]] {
+            let lines = staff_lines(&staff(tops), 256).unwrap();
+            assert_eq!((lines.top, lines.unit), (100.0, 12.0));
+        }
+    }
+
+    #[test]
+    fn measures_are_between_bar_lines() {
+        let lines = staff_lines(&staff(&[100]), 256).unwrap();
+        let extent = staff_extent(&picture(), &lines).unwrap();
+        let intervals = intervals_between(&[300.0, 600.0, 959.0], &lines, extent);
+        let starts: Vec<f64> = intervals.iter().map(|(start, _)| (start / 10.0).round()).collect();
+        assert_eq!(starts, [4.0, 30.0, 60.0]);
+    }
+
+    #[test]
+    fn a_bar_line_before_the_first_note_starts_no_measure() {
+        let symbols = symbols("clef_G2 repeatStart rest_2 barline note_4 note_4 barline rest_2");
+        assert_eq!(measures_of(&symbols), [vec![0, 2], vec![4, 5], vec![7]]);
+    }
+
+    fn full_rests(rhythms: &'static str) -> Vec<Option<usize>> {
+        let mut symbols = symbols(rhythms);
+        let measures = measures_of(&symbols);
+        measures.iter().map(|measure| full_measure_rest(&mut symbols, measure, None)).collect()
+    }
+
+    #[test]
+    fn a_long_rest_alone_fills_its_measure() {
+        assert_eq!(full_rests("rest_2 barline rest_8 barline note_4 chord note_4"), [Some(0), None, None]);
+        // The bar of a rest of several measures is often read as several rests.
+        assert_eq!(full_rests("rest_8 chord rest_2 barline rest_2 note_4"), [Some(2), None]);
+    }
+
+    #[test]
+    fn digits_are_right_aligned_without_gaps() {
+        let number = |classes: &[usize]| {
+            let slot = |&class: &usize| (0..DIGIT_CLASSES).map(|i| (i == class) as u8 as f32).collect();
+            decode_digits(&classes.iter().map(slot).collect::<Vec<_>>()).0
+        };
+        assert_eq!(number(&[0, 4]), Some(3));
+        assert_eq!(number(&[2, 3]), Some(12));
+        assert_eq!(number(&[0, 2, 1]), Some(10));
+        assert_eq!(number(&[0, 0]), None);
+        assert_eq!(number(&[2, 0, 3]), None, "a gap");
+        assert_eq!(number(&[1, 4]), None, "a zero at the start");
+    }
+
+    #[test]
+    fn the_staff_is_always_at_the_same_place_of_a_crop() {
+        let lines = staff_lines(&staff(&[100]), 256).unwrap();
+        let crop = crop_at(&picture(), 500.0, &lines);
+        assert_eq!((crop.width, crop.height), (CROP_WIDTH, CROP_HEIGHT));
+        let is_line = |y: &usize| crop.row(*y).iter().filter(|&&v| v < 128).count() * 10 > 9 * CROP_WIDTH;
+        let rows: Vec<usize> = (0..CROP_HEIGHT).filter(is_line).collect();
+        assert_eq!((rows[0], rows[rows.len() - 1]), (40, 72));
+    }
+}
