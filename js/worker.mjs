@@ -4,15 +4,20 @@
  * It is sent { files, straighten, gpu, strips }, `files` being pictures, one page each. It answers with
  * { type: 'status', text }, { type: 'progress', page, stage, done, total }, { type: 'page', page, result } and, at the
  * end, { type: 'done', musicXml } or { type: 'error', message, kind }. After an error of the kind 'stopped' this worker
- * is of no more use.
+ * is of no more use, and one of the kind 'download' is that a part of the reader could not be downloaded.
+ *
+ * As long as such parts are missing it also sends { type: 'download', done, total }, in bytes, between all others: a
+ * page is read as far as it goes meanwhile. Nothing is missing any more once `done` is `total`.
  */
 import init, { Reader } from '../pkg/homr_wasm.js';
+import { download, DownloadError, DownloadProgress } from './download.mjs';
 import { loadNetworks, MODELS } from './networks.mjs';
 
 /** An A3 page scanned at 600 dpi has about 70 million pixels. */
 const MOST_PIXELS = 100e6;
 
 const stopped = (message) => postMessage({ type: 'error', message, kind: 'stopped' });
+const downloads = new DownloadProgress((done, total) => postMessage({ type: 'download', done, total }));
 const status = (text) => postMessage({ type: 'status', text });
 
 /**
@@ -26,11 +31,28 @@ const addressOf = (file) => {
   return new URL(`../models/${file}?${sha256}`, import.meta.url).href;
 };
 
+const keptCopy = async (file) => (await opened)?.match(addressOf(file)).catch(() => undefined);
+
+/** What could not be downloaded last. Errors come back from homr-wasm as a text only. */
+let failedDownload;
+
+async function get(url, name, expected) {
+  try {
+    const bytes = await download(url, expected, (done) => downloads.update(name, done));
+    downloads.finish(name);
+    return bytes;
+  } catch (error) {
+    if (error instanceof DownloadError) failedDownload = error.message;
+    throw error;
+  }
+}
+
 async function load(file) {
-  const kept = await (await opened)?.match(addressOf(file)).catch(() => undefined);
-  const response = kept ?? (await fetch(addressOf(file)));
-  if (!response.ok) throw new Error(`${file}: ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
+  const kept = await keptCopy(file);
+  if (kept) return new Uint8Array(await kept.arrayBuffer());
+  const { bytes } = MODELS.find((model) => model.file === file);
+  downloads.expect(file, bytes);
+  return get(addressOf(file), file, bytes);
 }
 
 async function keep(file, bytes) {
@@ -64,16 +86,35 @@ function watchGpu() {
   };
 }
 
+/** The WebAssembly of each build of onnxruntime-web, and its size, which only has to be about right. */
+const RUNTIMES = {
+  webgpu: { file: 'ort-wasm-simd-threaded.asyncify.wasm', bytes: 28747738 },
+  wasm: { file: 'ort-wasm-simd-threaded.wasm', bytes: 14848852 },
+};
+
+/**
+ * Downloads onnxruntime's WebAssembly, which it would do itself, but without telling how far it is and without an end if
+ * nothing comes. As a blob it takes no memory of this thread.
+ */
+async function loadRuntime(ort, { file, bytes }) {
+  downloads.expect(file, bytes);
+  const loaded = await get(new URL(`../ort/${file}`, import.meta.url).href, file, bytes);
+  ort.env.wasm.wasmPaths = { wasm: URL.createObjectURL(new Blob([loaded], { type: 'application/wasm' })) };
+}
+
 /** The build of onnxruntime-web with WebGPU takes about 200 MB more memory, so it is only loaded if it is used. */
 async function start(gpu) {
   status('Starting');
   const usesGpu = gpu && Boolean(await navigator.gpu?.requestAdapter().catch(() => null));
   if (usesGpu) watchGpu();
-  const ort = await import(usesGpu ? '../ort/ort.webgpu.min.mjs' : '../ort/ort.wasm.min.mjs');
+  const build = usesGpu ? 'webgpu' : 'wasm';
+  const ort = await import(`../ort/ort.${build}.min.mjs`);
   ort.env.logLevel = 'error';
   // Without isolation there is no shared memory, so no threads.
   ort.env.wasm.numThreads = crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   await init();
+  for (const { file, bytes } of MODELS) if (!(await keptCopy(file))) downloads.expect(file, bytes);
+  await loadRuntime(ort, RUNTIMES[build]);
   dropOld().catch(() => {});
   // The decoder is faster on the processor.
   const onGpu = (name) => usesGpu && (name === 'segmentation' || name === 'encoder');
@@ -121,5 +162,8 @@ let last = Promise.resolve();
 addEventListener('message', ({ data }) => {
   last = last
     .then(() => read(data))
-    .catch(({ message, kind }) => postMessage({ type: 'error', message, kind }));
+    .catch(({ message, kind }) => {
+      const missing = failedDownload !== undefined && message.includes(failedDownload);
+      postMessage({ type: 'error', message, kind: missing ? 'download' : kind });
+    });
 });

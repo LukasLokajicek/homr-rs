@@ -49,13 +49,14 @@ function buildModule() {
   return folder;
 }
 
-for (const file of ['worker.mjs', 'networks.mjs']) add(join(root, 'js', file), `js/${file}`);
+for (const file of ['worker.mjs', 'networks.mjs', 'download.mjs']) add(join(root, 'js', file), `js/${file}`);
 const built = buildModule();
 for (const file of ['homr_wasm.js', 'homr_wasm_bg.wasm']) add(join(built, file), `pkg/${file}`);
 rmSync(built, { recursive: true });
-for (const { file, sha256 } of MODELS) {
+for (const { file, bytes, sha256 } of MODELS) {
   const path = pathIn(models, file);
-  if (createHash('sha256').update(readFileSync(path)).digest('hex') !== sha256) {
+  const content = readFileSync(path);
+  if (content.length !== bytes || createHash('sha256').update(content).digest('hex') !== sha256) {
     throw new Error(`${path} is not the file it should be`);
   }
   add(path, `models/${file}`);

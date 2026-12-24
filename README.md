@@ -11,7 +11,7 @@ It reads whole pieces, page by page: straighten the photo, also of a bent page (
 | `homr-wasm` | `homr-core` for JavaScript: `Reader` |
 | `homr-testdata` | reads NumPy recordings, for tests |
 
-`js/` is the host: `networks.mjs` runs the networks for `Reader`, `node.mjs` and `worker.mjs` start it in Node and in a browser.
+`js/` is the host: `networks.mjs` runs the networks for `Reader`, `node.mjs` and `worker.mjs` start it in Node and in a browser. `download.mjs` gets the networks there.
 
 ## Reading pictures
 
@@ -45,7 +45,7 @@ The page needs no special headers. With `Cross-Origin-Opener-Policy: same-origin
 ```
 cargo test
 cargo test -- --include-ignored    # also those that need recordings of photos
-node --test js/networks.test.mjs
+node --test js/networks.test.mjs js/download.test.mjs
 ```
 
 - `homr-cv` is compared with answers of OpenCV 5.1.0 and Pillow 13.0.0 to random inputs. `tools/make_*cv*_cases.py` and `tools/make_polygon_cases.py` make them.

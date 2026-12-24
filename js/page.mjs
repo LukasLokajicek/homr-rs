@@ -3,6 +3,7 @@ const form = document.querySelector('form');
 const files = form.querySelector('input[type=file]');
 const button = form.querySelector('button');
 const status = document.querySelector('[role=status]');
+const download = document.querySelector('#download');
 const log = document.querySelector('pre');
 const result = document.querySelector('#result');
 const pages = document.querySelector('#pages');
@@ -49,6 +50,9 @@ const answers = {
   },
   progress: ({ page, stage, done, total }) => {
     status.textContent = `Page ${page} of ${files.files.length}: ${stage} ${done + 1} of ${total}, ${seconds()}`;
+  },
+  download: ({ done, total }) => {
+    download.textContent = done < total ? `Downloading ${(done / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB` : '';
   },
   page: ({ page, result: found }) => {
     const stages = Object.entries(found.seconds).map(([stage, s]) => `${stage} ${s.toFixed(1)} s`);
