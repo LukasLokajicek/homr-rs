@@ -1,0 +1,249 @@
+//! homr/main.py: process_image and run_homr, with what homr-web's src/homr/processImage.ts adds to them: where the
+//! lines of music are, how long the music is and where the time goes. Left out: the detection of titles.
+use crate::layout::{count_measures, count_quarters, line_starts, lines_of, system_bounds, LineLayout};
+use crate::model::Staff;
+use crate::music_xml_generator::{generate_xml, last_time_signatures, TimeSignature};
+use crate::numpy::median;
+use crate::point_mapping::{chain, undo_crop, undo_resize, PointF, PointMapping};
+use crate::relieur::process_concat;
+use crate::segmentation::tile_count;
+use crate::staff_parsing::parse_staffs;
+use crate::staff_relations::relate_staffs;
+use crate::system_repair::repair_systems;
+use crate::xml::Element;
+use crate::*;
+use homr_cv::{transform_point, Matrix};
+use std::cell::Cell;
+
+/// The steps of reading a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Straighten,
+    Prepare,
+    Segmentation,
+    Staffs,
+    Parsing,
+    MusicXml,
+}
+
+/// The caller's side of a long reading. `()` has no clock and listens to nothing.
+pub trait Monitor {
+    /// The time in seconds, from any start.
+    fn now(&self) -> f64 {
+        0.0
+    }
+
+    /// Called before each part of a stage: the segmentation has one for each tile, the parsing one for each staff, the
+    /// other stages have one.
+    fn progress(&self, _stage: Stage, _done: usize, _total: usize) {}
+}
+
+impl Monitor for () {}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReadOptions {
+    /// Straightens photos of pages first. Without it, results are those of native homr.
+    pub straighten: bool,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        ReadOptions { straighten: true }
+    }
+}
+
+/// What reading a page found, besides its MusicXML.
+#[derive(Clone, Debug, Default)]
+pub struct PageInfo {
+    /// Staffs found, two for each grand staff; 0 for a page without any, which is skipped.
+    pub staves: usize,
+    /// The median distance between staff lines, in pixels of the page as given; 0 without staffs.
+    pub staff_space: f64,
+    /// The corners of the sheet in the page as given, if it was straightened.
+    pub straightened: Option<Corners>,
+    /// Seconds each stage took; none for a page without staffs.
+    pub seconds: Vec<(Stage, f64)>,
+    /// Where each line of music is on the page as given, from top to bottom, with the measure that starts it.
+    pub lines: Vec<LineLayout>,
+    /// How long the music of this page and the pages before is, in quarter notes.
+    pub quarters: f64,
+}
+
+/// Says when a stage starts, and measures it.
+struct Stages<'a, M> {
+    monitor: &'a M,
+    started: f64,
+    seconds: Vec<(Stage, f64)>,
+}
+
+impl<M: Monitor> Stages<'_, M> {
+    fn start(&self, stage: Stage) {
+        self.monitor.progress(stage, 0, 1);
+    }
+
+    /// The time since the last stage ended goes to this one.
+    fn end(&mut self, stage: Stage) {
+        let now = self.monitor.now();
+        self.seconds.push((stage, now - self.started));
+        self.started = now;
+    }
+}
+
+/// Networks that say how far a stage is: its parts are the tiles of the segmentation, or the staffs of the transformer.
+struct Counted<'a, N, M> {
+    networks: &'a N,
+    monitor: &'a M,
+    stage: Stage,
+    done: Cell<usize>,
+    total: usize,
+}
+
+impl<'a, N, M: Monitor> Counted<'a, N, M> {
+    fn new(networks: &'a N, monitor: &'a M, stage: Stage, total: usize) -> Self {
+        Counted { networks, monitor, stage, done: Cell::new(0), total }
+    }
+
+    fn next_part(&self) {
+        self.monitor.progress(self.stage, self.done.replace(self.done.get() + 1), self.total);
+    }
+}
+
+impl<N: Networks, M: Monitor> Networks for Counted<'_, N, M> {
+    async fn run(&self, network: Network, inputs: Vec<(&'static str, Tensor)>) -> Result<Vec<Tensor>, Error> {
+        if network == Network::Segmentation {
+            self.next_part();
+        }
+        self.networks.run(network, inputs).await
+    }
+
+    async fn read_staff(&self, image: Tensor) -> Result<DecodedStaff, Error> {
+        self.next_part();
+        self.networks.read_staff(image).await
+    }
+}
+
+/// Takes points of a prepared page back to the page as given. `to_photo` is of the straightened page, if it was
+/// straightened.
+pub fn undo_prepare(prepared: &Prepared, to_photo: Option<Matrix>) -> PointMapping<'static> {
+    let size = (prepared.preprocessed.width, prepared.preprocessed.height);
+    let mut steps: Vec<PointMapping> = vec![
+        Box::new(undo_resize(prepared.cropped_size, size)),
+        Box::new(undo_crop(prepared.top_left.x as f64, prepared.top_left.y as f64)),
+    ];
+    if let Some(to_photo) = to_photo {
+        steps.push(Box::new(move |(x, y)| transform_point(&to_photo, x, y)));
+    }
+    chain(steps)
+}
+
+/// The median distance between staff lines on the page as given, measured in the middle of each staff.
+fn staff_space(staffs: &[Staff], to_page: impl Fn(PointF) -> PointF) -> f64 {
+    let space = |staff: &Staff| {
+        let (x, y) = ((staff.min_x + staff.max_x) / 2.0, (staff.min_y + staff.max_y) / 2.0);
+        let (a, b) = (to_page((x, y)), to_page((x, y + staff.average_unit_size)));
+        (b.0 - a.0).hypot(b.1 - a.1)
+    };
+    median(&staffs.iter().map(space).collect::<Vec<_>>())
+}
+
+/// Reads one page given in BGR. `inherited` are the time signatures the page before ends in, one for each part; none
+/// for the first page. Lines and quarters are counted from the start of this page.
+pub async fn read_page(
+    page: &Image,
+    networks: &impl Networks,
+    monitor: &impl Monitor,
+    options: ReadOptions,
+    inherited: &[Option<TimeSignature>],
+) -> Result<(Element, PageInfo), Error> {
+    let mut stages = Stages { monitor, started: monitor.now(), seconds: Vec::new() };
+    let mut straightened = None;
+    if options.straighten {
+        stages.start(Stage::Straighten);
+        straightened = straighten(page);
+        stages.end(Stage::Straighten);
+    }
+
+    stages.start(Stage::Prepare);
+    let prepared = prepare(straightened.as_ref().map_or(page, |s| &s.image))?;
+    let to_page = undo_prepare(&prepared, straightened.as_ref().map(|s| s.to_photo));
+    let corners = straightened.map(|s| s.corners);
+    stages.end(Stage::Prepare);
+
+    let Prepared { image, preprocessed, .. } = prepared;
+    let tiles = tile_count(preprocessed.width, preprocessed.height);
+    let counted = Counted::new(networks, monitor, Stage::Segmentation, tiles);
+    let predictions = segment(&counted, image, preprocessed).await?;
+    stages.end(Stage::Segmentation);
+
+    stages.start(Stage::Staffs);
+    let predictions = clean_predictions(predictions)?;
+    let staffs = detect_single_staffs(&predictions)?;
+    let space = staff_space(&staffs, &to_page);
+    let systems = repair_systems(relate_staffs(networks, &predictions, staffs).await?)?;
+    let gray = predictions.preprocessed;
+    let staffs = || systems.iter().flat_map(|system| &system.staffs);
+    let staves = staffs().map(|staff| 1 + staff.is_grandstaff as usize).sum();
+    stages.end(Stage::Staffs);
+
+    let counted = Counted::new(networks, monitor, Stage::Parsing, staffs().count());
+    let voices = parse_staffs(&systems, &gray, &counted, &to_page).await?;
+    stages.end(Stage::Parsing);
+
+    stages.start(Stage::MusicXml);
+    let xml = generate_xml(&Default::default(), &voices, "", inherited)?;
+    let bounds = system_bounds(&systems, &to_page, page.width, page.height);
+    let lines = lines_of(&bounds, &line_starts(&xml), 0);
+    let quarters = count_quarters(&xml, inherited);
+    stages.end(Stage::MusicXml);
+
+    let seconds = stages.seconds;
+    Ok((xml, PageInfo { staves, staff_space: space, straightened: corners, seconds, lines, quarters }))
+}
+
+/// A piece, read page by page.
+#[derive(Default)]
+pub struct Piece {
+    options: ReadOptions,
+    pages: Vec<Element>,
+    /// The time signatures the last page ends in: the next one goes on in them.
+    times: Vec<Option<TimeSignature>>,
+    measures: usize,
+    quarters: f64,
+}
+
+impl Piece {
+    pub fn new(options: ReadOptions) -> Self {
+        Piece { options, ..Default::default() }
+    }
+
+    /// Reads the next page, given in BGR. A page without staffs is skipped. After an error the piece is as it was
+    /// before this page.
+    pub async fn read(
+        &mut self,
+        page: &Image,
+        networks: &impl Networks,
+        monitor: &impl Monitor,
+    ) -> Result<PageInfo, Error> {
+        let (xml, mut info) = match read_page(page, networks, monitor, self.options, &self.times).await {
+            Ok(read) => read,
+            Err(Error::NoStaffs) => return Ok(PageInfo { quarters: self.quarters, ..Default::default() }),
+            Err(error) => return Err(error),
+        };
+        info.lines.iter_mut().for_each(|line| line.measure += self.measures);
+        self.measures += count_measures(&xml);
+        self.quarters += info.quarters;
+        info.quarters = self.quarters;
+        self.times = last_time_signatures(&xml);
+        self.pages.push(xml);
+        Ok(info)
+    }
+
+    /// The MusicXML of all pages; fails if none has staffs.
+    pub fn finish(mut self) -> Result<Element, Error> {
+        match self.pages.len() {
+            // As homr leaves it: joining would remove the places of the symbols.
+            1 => Ok(self.pages.remove(0)),
+            _ => process_concat(&self.pages),
+        }
+    }
+}

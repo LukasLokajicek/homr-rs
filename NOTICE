@@ -1,0 +1,26 @@
+homr-rs is a changed version of homr (commit a48efea), ported to Rust in December 2026. Straightening the page and the
+decoder that reads a staff in one call are not in homr. It contains code ported from:
+
+- homr (https://github.com/liebharc/homr), AGPL-3.0 with homr's app permission: see LICENSE and LICENSE_EXCEPTION.md.
+- homr-web (https://github.com/claudiamatosa/homr-web), AGPL-3.0 with homr's app permission, as its README states for the
+  whole repository: parts of the port follow its TypeScript, and so do js/networks.mjs, js/node.mjs and js/worker.mjs.
+- relieur (https://github.com/papoteur-mga/relieur), Apache License 2.0, by Papoteur and contributors, through homr's
+  relieur.py: crates/homr-core/src/relieur.rs, changed.
+- OpenCV 5.1.0 (https://github.com/opencv/opencv), Apache License 2.0, copyrights in
+  licenses/OpenCV.txt: crates/homr-cv, except resample.rs, changed.
+- Pillow 13.0.0 (https://github.com/python-pillow/Pillow), MIT-CMU licence, Copyright Pillow contributors:
+  crates/homr-cv/src/resample.rs.
+
+The compiled homr-wasm also contains wasm-bindgen, js-sys and wasm-bindgen-futures with the crates they use, under the
+MIT or Apache 2.0 licence, and Rust's standard library (licenses/rust-std.html). onnxruntime, @napi-rs/canvas and homr's model weights are not part of this repository.
+The texts of these licences are in licenses/.
+
+The folder js/bundle.mjs makes for web sites also contains onnxruntime-web (https://github.com/microsoft/onnxruntime),
+MIT licence, Copyright Microsoft Corporation, with the parts named in licenses/onnxruntime-third-party.txt, and homr's
+model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0, the decoder
+changed as below.
+
+tools/make_decoder_loop.py changes homr's decoder file: the same weights in a graph that reads a whole staff in one call.
+The file it makes is adapted material under CC BY-SA 4.0, as homr's weights are (LICENSE_WEIGHTS.md), and says so in its
+description. Whoever passes it on has to credit "homr model weights by the homr contributors,
+https://github.com/liebharc/homr, licensed under CC BY-SA 4.0" and say that it was changed.

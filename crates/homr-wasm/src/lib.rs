@@ -1,0 +1,178 @@
+//! homr-core for JavaScript: reads pages one after another into MusicXML. The networks are the host's (js/).
+mod host;
+
+use homr_core::layout::{strips_of, LineLayout, Strip};
+use homr_core::{Error, Image, PageInfo, Piece, ReadOptions};
+use homr_cv::on_its_own;
+use host::{stage_name, Host, JsHost};
+use js_sys::{Array, Object, Reflect, Uint8ClampedArray};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(typescript_custom_section)]
+const TYPES: &str = r#"
+export type Stage = 'straighten' | 'prepare' | 'segmentation' | 'staffs' | 'parsing' | 'musicXml';
+
+/** Where a line of music is, as shares of the page as given, and the measure that starts it, counted from 0. */
+export interface Line { measure: number; top: number; bottom: number; left: number; right: number }
+
+/** A part of the page where a title or a heading may be, in RGBA. */
+export interface Strip {
+  measure: number; top: number; bottom: number; width: number; height: number; data: Uint8ClampedArray;
+}
+
+export interface PageResult {
+  /** Staffs found; 0 for a page without any, which is skipped. */
+  staves: number;
+  /** The median distance between staff lines, in pixels of the page as given. */
+  staffSpace: number;
+  /** The corners of the sheet, from the top left clockwise, if the page was straightened. */
+  straightened: [number, number][] | null;
+  /** Seconds each stage took. */
+  seconds: Partial<Record<Stage, number>>;
+  lines: Line[];
+  /** How long the music of this page and the pages before is, in quarter notes. */
+  quarters: number;
+  strips: Strip[];
+}
+
+/** An error of Reader has one of these kinds in its property `kind`. */
+export type ErrorKind = 'no-music' | 'shape' | 'network' | 'unreadable';
+"#;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "PageResult")]
+    pub type JsPageResult;
+}
+
+/// An object with these properties.
+fn object(properties: &[(&str, JsValue)]) -> JsValue {
+    let object = Object::new();
+    for (name, value) in properties {
+        // Setting a property of a new plain object can't fail.
+        let _ = Reflect::set(&object, &(*name).into(), value);
+    }
+    object.into()
+}
+
+fn array<T>(items: impl IntoIterator<Item = T>, to_js: impl Fn(T) -> JsValue) -> JsValue {
+    items.into_iter().map(to_js).collect::<Array>().into()
+}
+
+fn line(line: &LineLayout) -> JsValue {
+    let b = line.bounds;
+    let measure = line.measure.into();
+    object(&[
+        ("measure", measure),
+        ("top", b.top.into()),
+        ("bottom", b.bottom.into()),
+        ("left", b.left.into()),
+        ("right", b.right.into()),
+    ])
+}
+
+fn strip(strip: Strip) -> JsValue {
+    object(&[
+        ("measure", strip.measure.into()),
+        ("top", strip.top.into()),
+        ("bottom", strip.bottom.into()),
+        ("width", strip.width.into()),
+        ("height", strip.height.into()),
+        ("data", Uint8ClampedArray::from(&strip.data[..]).into()),
+    ])
+}
+
+fn page_result(info: &PageInfo, strips: Vec<Strip>) -> JsValue {
+    let seconds: Vec<_> = info.seconds.iter().map(|&(stage, seconds)| (stage_name(stage), seconds.into())).collect();
+    let corners = |corners| array(corners, |p: [f64; 2]| array(p, JsValue::from));
+    object(&[
+        ("staves", info.staves.into()),
+        ("staffSpace", info.staff_space.into()),
+        ("straightened", info.straightened.map_or(JsValue::NULL, corners)),
+        ("seconds", object(&seconds)),
+        ("lines", array(&info.lines, line)),
+        ("quarters", info.quarters.into()),
+        ("strips", array(strips, strip)),
+    ])
+}
+
+fn js_error(error: Error) -> JsValue {
+    let kind = match error {
+        Error::NoStaffs => "no-music",
+        Error::Shape { .. } => "shape",
+        Error::Network(_) => "network",
+        Error::Unreadable(_) => "unreadable",
+    };
+    let result = js_sys::Error::new(&error.to_string());
+    let _ = Reflect::set(&result, &"kind".into(), &kind.into());
+    result.into()
+}
+
+/// BGR from RGBA, BGR or gray pixels, in the same memory where it fits.
+fn to_bgr(mut pixels: Vec<u8>, width: usize, height: usize) -> Result<Image, JsValue> {
+    let count = width.checked_mul(height).filter(|&n| n > 0);
+    match count.filter(|n| pixels.len().is_multiple_of(*n)).map(|n| pixels.len() / n) {
+        Some(4) => {
+            for y in 0..height {
+                on_its_own(|| {
+                    for i in y * width..(y + 1) * width {
+                        let rgba: [u8; 4] = *pixels[4 * i..].first_chunk().unwrap();
+                        // Red moves to the third byte. The fourth is overwritten by the next pixel.
+                        let bgr = u32::from_be_bytes(rgba) >> 8;
+                        pixels[3 * i..3 * i + 4].copy_from_slice(&bgr.to_le_bytes());
+                    }
+                });
+            }
+            pixels.truncate(width * height * 3);
+            pixels.shrink_to_fit();
+        }
+        Some(3) => {}
+        Some(1) => pixels = pixels.iter().flat_map(|&v| [v; 3]).collect(),
+        _ => return Err(js_sys::Error::new("The pixels are not width * height * 4 (RGBA), 3 (BGR) or 1 bytes").into()),
+    }
+    Ok(Image::new(width, height, 3, pixels))
+}
+
+/// Reads the pages of a piece, one after another.
+#[wasm_bindgen]
+pub struct Reader {
+    options: ReadOptions,
+    piece: Piece,
+}
+
+#[wasm_bindgen]
+impl Reader {
+    /// `straighten`: takes the perspective and the shadows off photos of a sheet first. Without it, the results are
+    /// those of native homr.
+    #[wasm_bindgen(constructor)]
+    pub fn new(straighten: bool) -> Self {
+        // A panic stops the module for good, so it should at least say why.
+        std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&format!("homr stopped: {info}"))));
+        let options = ReadOptions { straighten };
+        Reader { options, piece: Piece::new(options) }
+    }
+
+    /// Reads the next page: the bytes of its pixels in RGBA, BGR or gray, row by row. With `strips`, the result has the
+    /// parts of the page where headings may be. After an error, the next page can be read as if this one was not there.
+    /// Only one page can be read at a time.
+    pub async fn read(
+        &mut self,
+        pixels: Vec<u8>,
+        width: usize,
+        height: usize,
+        host: JsHost,
+        strips: bool,
+    ) -> Result<JsPageResult, JsValue> {
+        let page = to_bgr(pixels, width, height)?;
+        let host = Host(host);
+        let info = self.piece.read(&page, &host, &host).await.map_err(js_error)?;
+        let strips = if strips { strips_of(&page, &info.lines) } else { Vec::new() };
+        Ok(page_result(&info, strips).unchecked_into())
+    }
+
+    /// The MusicXML of the pages read. The reader is then ready for another piece.
+    pub fn finish(&mut self) -> Result<String, JsValue> {
+        let piece = std::mem::replace(&mut self.piece, Piece::new(self.options));
+        Ok(piece.finish().map_err(js_error)?.serialize(true))
+    }
+}

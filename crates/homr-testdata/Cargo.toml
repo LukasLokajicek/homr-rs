@@ -1,0 +1,12 @@
+[package]
+name = "homr-testdata"
+description = "Reads NumPy recordings, for tests only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Without float_roundtrip, numbers are read with a wrong last bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }

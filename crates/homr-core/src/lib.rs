@@ -1,0 +1,47 @@
+//! homr (https://github.com/liebharc/homr, commit a48efea) in Rust: everything around its neural networks. Ported
+//! from homr's Python with homr-web's TypeScript as a guide; AGPL-3.0 with homr's app permission.
+mod autocrop;
+pub mod bar_line_detection;
+pub mod bounding_boxes;
+pub mod circle_of_fifths;
+pub mod constants;
+mod error;
+pub mod find_peaks;
+pub mod fraction;
+pub mod image_utils;
+pub mod layout;
+pub mod model;
+mod music_xml;
+pub mod music_xml_generator;
+mod networks;
+pub mod noise_filtering;
+pub mod note_detection;
+pub mod number_recognition;
+pub mod numpy;
+pub mod point_mapping;
+mod prepare;
+mod process_image;
+pub mod relieur;
+mod segmentation;
+mod single_staffs;
+pub mod staff_detection;
+pub mod staff_dewarping;
+pub mod staff_parsing;
+pub mod staff_regions;
+pub mod staff_relations;
+mod straighten;
+pub mod symbols;
+pub mod system_repair;
+pub mod transformer;
+pub mod triplet_restoration;
+pub mod xml;
+
+pub use autocrop::autocrop;
+pub use error::Error;
+pub use homr_cv::{Image, Point, Rect};
+pub use networks::{DecodedStaff, Network, Networks, Tensor};
+pub use prepare::{apply_clahe, prepare, resize_image, target_size, Prepared};
+pub use process_image::{read_page, undo_prepare, Monitor, PageInfo, Piece, ReadOptions, Stage};
+pub use segmentation::segment;
+pub use single_staffs::{clean_predictions, detect_single_staffs, find_bar_lines, staffs_from_symbols};
+pub use straighten::{find_paper, straighten, Corners, NotStraightened, Straightened};

@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+homr-cv = { path = "crates/homr-cv" }
+homr-core = { path = "crates/homr-core" }
+homr-testdata = { path = "crates/homr-testdata" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# Tests read 12-megapixel photos.
+[profile.test]
+opt-level = 3

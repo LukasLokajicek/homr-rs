@@ -1,0 +1,10 @@
+[package]
+name = "homr-cv"
+description = "The OpenCV and Pillow functions homr calls, in Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+homr-testdata.workspace = true

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>homr-rs test page</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+    fieldset { border: 1px solid #999; display: grid; gap: 0.5rem; }
+    canvas { max-width: 100%; margin-top: 1rem; }
+    pre { white-space: pre-wrap; }
+  </style>
+  <h1>homr-rs</h1>
+  <p>Reads pictures of sheet music on this computer. Nothing is uploaded.</p>
+  <form>
+    <fieldset>
+      <label>Pictures, one page each: <input type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+      <label><input type="checkbox" name="straighten" checked> Straighten photos</label>
+      <label><input type="checkbox" name="gpu" checked> Use the graphics card (choose before the first reading)</label>
+      <button>Read</button>
+    </fieldset>
+  </form>
+  <p role="status"></p>
+  <pre></pre>
+  <p id="result"></p>
+  <div id="pages"></div>
+  <script type="module" src="/js/page.mjs"></script>
+</html>
