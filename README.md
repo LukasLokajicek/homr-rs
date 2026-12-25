@@ -2,7 +2,7 @@
 
 [homr](https://github.com/liebharc/homr) (commit `a48efea`), optical music recognition, in Rust: everything around its neural networks, for the browser as WASM and without OpenCV. The networks stay in onnxruntime.
 
-It reads whole pieces, page by page: split the photo of an open book into its pages, straighten each, also of a bent page (not in homr, can be turned off), crop, resize, contrast, segmentation, staffs, systems, symbols, MusicXML. JavaScript only decodes the pictures and runs the networks.
+It reads whole pieces, page by page: turn the photo the right way up, split the photo of an open book into its pages, straighten each, also of a bent page (not in homr, can be turned off), crop, resize, contrast, segmentation, staffs, systems, symbols, MusicXML. JavaScript only decodes the pictures and runs the networks.
 
 | Crate | What it holds |
 |---|---|

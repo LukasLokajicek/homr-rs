@@ -2,6 +2,7 @@
  * homr's six networks on onnxruntime (onnxruntime-node or onnxruntime-web): the host that homr-wasm's Reader calls.
  * What the encoder gives never enters the memory of homr-wasm.
  */
+import { isRight } from './check.mjs';
 
 /**
  * The files of the networks, from https://github.com/liebharc/homr/releases/tag/onnx_checkpoints, but for the decoder:
@@ -84,6 +85,7 @@ export class Networks {
   progress(_stage, _done, _total) {}
 
   /** May be replaced: called before each page of an open book, see Half in homr-wasm. */
+  turn(_quarters) {}
   half(_half) {}
 
   /** May be replaced: called with a small picture of the page after a stage, see StepPicture in homr-wasm. */
@@ -135,7 +137,8 @@ export class Networks {
  *
  * @param ort onnxruntime-node or onnxruntime-web
  * @param load gives the bytes of a file of MODELS, as a Uint8Array with a buffer of its own
- * @param providersFor the execution providers for a model's name
+ * @param providersFor the execution providers for a model's name. A network on WebGPU is first tried out, see check.mjs,
+ *   and if the graphics chip gives wrong numbers, this network and those after it run on the processor
  * @param keep is given the name and the bytes of each file once they are found to be right, before they are used
  */
 export function loadNetworks(ort, load, providersFor, keep = async () => {}) {
@@ -158,15 +161,21 @@ export function loadNetworks(ort, load, providersFor, keep = async () => {}) {
     last = last.catch(() => {});
   }
 
+  let chipIsRight = true;
   const create = async (name) => {
     const started = loading.get(name);
     loading.delete(name);
     const bytes = await (started ?? loadModel(name));
-    const session = await ort.InferenceSession.create(bytes, {
-      executionProviders: providersFor(name),
+    const start = (executionProviders) =>
       // Only errors: onnxruntime reports where it placed each node as a warning.
-      logSeverityLevel: 3,
-    });
+      ort.InferenceSession.create(bytes, { executionProviders, logSeverityLevel: 3 });
+    const providers = providersFor(name).filter((provider) => provider !== 'webgpu' || chipIsRight);
+    let session = await start(providers);
+    if (providers.includes('webgpu') && !(await isRight(ort, session, name))) {
+      chipIsRight = false;
+      await session.release();
+      session = await start(['wasm']);
+    }
     free(bytes.buffer);
     return session;
   };

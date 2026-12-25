@@ -3,6 +3,8 @@
 pub enum Error {
     /// No staff was found: the page has no music, or it can't be seen.
     NoStaffs,
+    /// Too few staffs start with a clef, as on a page upside down: only this percentage of them. `Piece` turns such pages.
+    UpsideDown(usize),
     /// The page is so narrow or so flat that it can't be resized to homr's width.
     Shape { width: usize, height: usize },
     /// A network failed in the host.
@@ -15,6 +17,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Error::NoStaffs => write!(f, "No staffs were found"),
+            Error::UpsideDown(clefs) => write!(f, "Only {clefs} % of the staffs start with a clef"),
             Error::Shape { width, height } => {
                 write!(f, "A page of {width}x{height} pixels is too narrow or too flat to read")
             }

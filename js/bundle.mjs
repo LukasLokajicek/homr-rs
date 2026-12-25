@@ -49,7 +49,7 @@ function buildModule() {
   return folder;
 }
 
-for (const file of ['worker.mjs', 'networks.mjs', 'download.mjs']) add(join(root, 'js', file), `js/${file}`);
+for (const file of ['worker.mjs', 'networks.mjs', 'check.mjs', 'download.mjs']) add(join(root, 'js', file), `js/${file}`);
 const built = buildModule();
 for (const file of ['homr_wasm.js', 'homr_wasm_bg.wasm']) add(join(built, file), `pkg/${file}`);
 rmSync(built, { recursive: true });

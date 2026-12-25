@@ -28,6 +28,11 @@ export interface Host {
    * another way or as given.
    */
   progress(stage: Stage, done: number, total: number): void;
+  /**
+   * Called before a picture is read, and again if it turns out to be upside down: it is then turned clockwise by so many
+   * right angles. All places told about after that are those on the turned picture. Not called without straightening.
+   */
+  turn(quarters: number): void;
   /** Called before each of the two pages of an open book is read, the left one first. All stages then come for each. */
   half(half: Half): void;
   /** Called with a picture of the page after a stage that made something to be seen. */
@@ -65,6 +70,8 @@ extern "C" {
     async fn read_staff(this: &JsHost, image: JsTensor) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method)]
     fn progress(this: &JsHost, stage: &str, done: usize, total: usize);
+    #[wasm_bindgen(method)]
+    fn turn(this: &JsHost, quarters: u8);
     #[wasm_bindgen(method)]
     fn half(this: &JsHost, half: JsValue);
     #[wasm_bindgen(method)]
@@ -151,6 +158,10 @@ impl Monitor for Host {
 
     fn progress(&self, stage: Stage, done: usize, total: usize) {
         self.0.progress(stage_name(stage), done, total);
+    }
+
+    fn turn(&self, quarters: u8) {
+        self.0.turn(quarters);
     }
 
     fn half(&self, half: Half) {

@@ -146,7 +146,7 @@ fn reads_the_left_page_and_then_the_right_one() {
             Err(Staffs),
         ]
     };
-    assert_eq!(seen, [&[Err(Straighten)], &page(false)[..], &page(true)[..]].concat());
+    assert_eq!(seen, [&[Err(Straighten), Err(Straighten)], &page(false)[..], &page(true)[..]].concat());
     // As native homr does.
     assert_eq!(read(false), (None, vec![Err(Prepare), Err(Segmentation), Err(Staffs)]));
 }
