@@ -135,8 +135,17 @@ fn reads_the_left_page_and_then_the_right_one() {
     let shares = fold.unwrap().shares(SIZE.0);
     assert!((shares[0][0] - 0.5).abs() < 0.01 && (shares[1][0] - 0.5).abs() < 0.01, "{shares:?}");
     use Stage::*;
-    let page =
-        |is_right| [Ok(Half { is_right, fold: shares }), Err(Straighten), Err(Prepare), Err(Segmentation), Err(Staffs)];
+    let page = |is_right| {
+        [
+            Ok(Half { is_right, fold: shares }),
+            Err(Straighten),
+            Err(Straighten),
+            Err(Straighten),
+            Err(Prepare),
+            Err(Segmentation),
+            Err(Staffs),
+        ]
+    };
     assert_eq!(seen, [&[Err(Straighten)], &page(false)[..], &page(true)[..]].concat());
     // As native homr does.
     assert_eq!(read(false), (None, vec![Err(Prepare), Err(Segmentation), Err(Staffs)]));

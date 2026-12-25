@@ -36,8 +36,8 @@ pub trait Monitor {
     }
 
     /// Called before each part of a stage: the segmentation has one for each tile, the parsing one for each staff, the
-    /// other stages have one. A flattened page on which no staffs are found is read again as given: the stages from
-    /// `Prepare` on then come a second time.
+    /// other stages have one. A straightened page on which no staffs are found is read again, straightened in another way
+    /// or as given: the stages from `Straighten` on then come again.
     fn progress(&self, _stage: Stage, _done: usize, _total: usize) {}
 
     /// Whether `picture` is to be called.
@@ -211,12 +211,15 @@ struct Flat {
     corners: Option<Corners>,
 }
 
-/// Straightens a page by the edges of the paper or, where these are not found, by its staff lines.
-fn flatten(page: &Image) -> Option<Flat> {
-    if let Some(Straightened { image, corners, to_photo }) = straighten(page) {
-        let to_photo = Box::new(move |(x, y)| transform_point(&to_photo, x, y));
-        return Some(Flat { image, to_photo, corners: Some(corners) });
-    }
+/// Straightens a page by the edges of the paper.
+fn by_edges(page: &Image) -> Option<Flat> {
+    let Straightened { image, corners, to_photo } = straighten(page)?;
+    let to_photo = Box::new(move |(x, y)| transform_point(&to_photo, x, y));
+    Some(Flat { image, to_photo, corners: Some(corners) })
+}
+
+/// Flattens a page by its staff lines.
+fn by_staff_lines(page: &Image) -> Option<Flat> {
     let Unbent { image, to_photo } = unbend(page)?;
     Some(Flat { image, to_photo: Box::new(move |point| to_photo.point_in_photo(point)), corners: None })
 }
@@ -241,24 +244,27 @@ pub async fn read_page(
     inherited: &[Option<TimeSignature>],
 ) -> Result<(Element, PageInfo), Error> {
     let mut stages = Stages { monitor, started: monitor.now(), seconds: Vec::new() };
-    let mut flat = None;
     if options.straighten {
+        // The shape found may be wrong, and the page may be read without it.
+        for flatten in [by_edges, by_staff_lines] {
+            stages.start(Stage::Straighten);
+            let flat = flatten(page);
+            if let Some(Flat { image, corners, .. }) = &flat {
+                stages.show(|| step_pictures::straightened(image, *corners, page));
+            }
+            stages.end(Stage::Straighten);
+            if flat.is_none() {
+                continue;
+            }
+            match read_flattened(page, flat, networks, &mut stages, inherited).await {
+                Err(Error::NoStaffs) => stages.end(Stage::Staffs),
+                read => return read,
+            }
+        }
+        // Says that what was made of the page so far is of no use.
         stages.start(Stage::Straighten);
-        flat = flatten(page);
-        if let Some(Flat { image, corners, .. }) = &flat {
-            stages.show(|| step_pictures::straightened(image, *corners, page));
-        }
-        stages.end(Stage::Straighten);
     }
-    let unbent = flat.as_ref().is_some_and(|f| f.corners.is_none());
-    match read_flattened(page, flat, networks, &mut stages, inherited).await {
-        // The shape found may have been wrong, and the page may be read as it is.
-        Err(Error::NoStaffs) if unbent => {
-            stages.end(Stage::Staffs);
-            read_flattened(page, None, networks, &mut stages, inherited).await
-        }
-        read => read,
-    }
+    read_flattened(page, None, networks, &mut stages, inherited).await
 }
 
 /// Reads a page from its flattened picture, or as it is without one.
@@ -271,11 +277,18 @@ async fn read_flattened<M: Monitor>(
 ) -> Result<(Element, PageInfo), Error> {
     let monitor = stages.monitor;
     stages.start(Stage::Prepare);
-    let prepared = prepare(flat.as_ref().map_or(page, |f| &f.image))?;
+    let given = flat.as_ref().map_or(page, |f| &f.image);
+    let given_size = (given.width, given.height);
+    let prepared = prepare(given)?;
     let straightened = flat.as_ref().and_then(|f| f.corners);
     let unbent = flat.is_some() && straightened.is_none();
     let to_page = undo_prepare(&prepared, flat.map(|f| f.to_photo));
-    stages.show(|| step_pictures::prepared(&prepared.preprocessed));
+    stages.show(|| {
+        let (right, bottom) = (prepared.preprocessed.width as f64, prepared.preprocessed.height as f64);
+        let corners = [(0.0, 0.0), (right, 0.0), (right, bottom), (0.0, bottom)];
+        let cropped = (prepared.cropped_size != given_size).then(|| corners.map(|corner| to_page(corner).into()));
+        step_pictures::prepared(&prepared.preprocessed, cropped, page)
+    });
     stages.end(Stage::Prepare);
 
     let Prepared { image, preprocessed, .. } = prepared;
