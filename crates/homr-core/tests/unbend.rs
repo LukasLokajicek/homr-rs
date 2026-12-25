@@ -311,7 +311,7 @@ fn lines_of_another_shape_are_kept() {
     assert!(nearest.fold(f64::INFINITY, f64::min) < 30.0);
 }
 
-/// Where no staffs are found on the flattened page, the page is read again as given.
+/// Where no staffs are found on the straightened page, it is read again in another way, and at last as given.
 #[test]
 fn a_page_without_staffs_is_read_again_as_given() {
     /// A network that sees only background.
@@ -351,12 +351,26 @@ fn a_page_without_staffs_is_read_again_as_given() {
     let once = [Prepare, Segmentation, Staffs];
     let bent = Scene::new(|t| 0.6 - 1.2 * t).photo(&page());
     let (stages, pictures) = read(&bent);
-    assert_eq!(stages, [&[Straighten], &once[..], &once[..]].concat());
+    // The first is the search for the edges of the paper, the last says that the page is read as given.
+    let bent_only = [&[Straighten, Straighten], &once[..], &[Straighten], &once[..]].concat();
+    assert_eq!(stages, bent_only);
     // Flattened by its staff lines, so without corners.
     let shown = [(Prepare, false), (Segmentation, false)];
     assert_eq!(pictures, [&[(Straighten, false)], &shown[..], &shown[..]].concat());
     let flat = Scene::new(|_| 0.0).photo(&page());
-    assert_eq!(read(&flat), ([&[Straighten], &once[..]].concat(), shown.to_vec()));
+    let as_given = [&[Straighten; 3], &once[..]].concat();
+    assert_eq!(read(&flat), (as_given, shown.to_vec()));
+
+    // A sheet on a dark table, straightened by its edges. Nothing on it is bent, so then it is read as given.
+    let (width, height) = (1600, 2000);
+    let mut sheet = Image::filled(width, height, 3, 50);
+    for y in 200..1800 {
+        let from = 250 + y / 20;
+        sheet.data[(y * width + from) * 3..(y * width + from + 1050) * 3].fill(235);
+    }
+    let (stages, pictures) = read(&sheet);
+    assert_eq!(stages, [&[Straighten], &once[..], &[Straighten, Straighten], &once[..]].concat());
+    assert_eq!((pictures[0], pictures.len()), ((Straighten, true), 5));
 }
 
 /// Low strips of a tilted page: at the sides the lines lie far beyond the picture.

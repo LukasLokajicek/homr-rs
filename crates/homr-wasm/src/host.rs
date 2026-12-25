@@ -24,12 +24,13 @@ export interface Host {
   readStaff(image: Tensor): Promise<DecodedStaff>;
   /**
    * Called before each part of a stage: the segmentation has tiles, the parsing staffs, the others one part. The stages
-   * from 'prepare' on come a second time if a flattened page is read again as given.
+   * come again from 'straighten' on if no staffs are found on a straightened page: it is read again, straightened in
+   * another way or as given.
    */
   progress(stage: Stage, done: number, total: number): void;
   /** Called before each of the two pages of an open book is read, the left one first. All stages then come for each. */
   half(half: Half): void;
-  /** Called with a small picture of the page after a stage that made something to be seen. */
+  /** Called with a picture of the page after a stage that made something to be seen. */
   picture(picture: StepPicture): void;
 }
 
@@ -42,9 +43,12 @@ export interface Half {
 export interface StepPicture {
   /** The stage that is done: 'straighten', only if it changed the page, 'prepare', 'segmentation' or 'staffs'. */
   stage: Stage;
-  /** The page after it in RGBA; null after 'staffs', which leaves the one of 'prepare' as it is. */
+  /** The page after it in RGBA, up to 1200 pixels high or wide. After 'prepare' it is what the networks read; null after 'staffs', which leaves the one of 'prepare' as it is. */
   image: { width: number; height: number; data: Uint8ClampedArray } | null;
-  /** The corners of the paper as shares of the page as given, from the top left clockwise, if it was straightened by them. */
+  /**
+   * As shares of the page as given, from the top left clockwise: the corners of the paper if it was straightened by them,
+   * and after 'prepare' those of what was cropped, if anything was cut off.
+   */
   corners: [number, number][] | null;
   /** After 'staffs': where they are, as shares of the picture of 'prepare', in the order they are read in. */
   staffs: { top: number; bottom: number; left: number; right: number }[];

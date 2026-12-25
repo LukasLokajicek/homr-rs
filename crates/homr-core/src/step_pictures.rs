@@ -1,4 +1,4 @@
-//! Small pictures of a page after the steps of its reading, for those who wait for it. Not in homr. Nothing of the
+//! Pictures of a page after the steps of its reading, for those who wait for it. Not in homr. Nothing of the
 //! reading depends on them.
 use crate::layout::Bounds;
 use crate::model::{InputPredictions, MultiStaff};
@@ -7,8 +7,8 @@ use crate::straighten::Corners;
 use crate::{Image, Stage};
 use homr_cv::{on_its_own, resize_area};
 
-/// The longer side of a picture, in pixels.
-const LONGEST: usize = 480;
+/// The longer side of a picture, in pixels: enough to look at closely on a screen.
+const LONGEST: usize = 1200;
 
 /// What a step made of the page.
 #[derive(Clone, Debug)]
@@ -18,7 +18,7 @@ pub struct StepPicture {
     /// The page after it, in gray or BGR; none if it is the one of the step before.
     pub image: Option<Image>,
     /// For `Straighten`: the corners of the paper as shares of the page as given, from the top left clockwise. None if
-    /// the page was flattened by its staff lines.
+    /// the page was flattened by its staff lines. For `Prepare`: those of what was cropped, if anything was cut off.
     pub corners: Option<Corners>,
     /// For `Staffs`: where the staffs are, as shares of the picture, in the order they are read in.
     pub staffs: Vec<Bounds>,
@@ -39,14 +39,20 @@ fn shrink(image: &Image) -> Image {
     on_its_own(|| resize_area(image, width, height))
 }
 
+/// Corners in pixels as shares of the page.
+fn shares(corners: Corners, page: &Image) -> Corners {
+    corners.map(|[x, y]| [x / page.width as f64, y / page.height as f64].map(|share| share.clamp(0.0, 1.0)))
+}
+
 pub(crate) fn straightened(image: &Image, corners: Option<Corners>, page: &Image) -> StepPicture {
-    let (width, height) = (page.width as f64, page.height as f64);
-    let corners = corners.map(|corners| corners.map(|[x, y]| [x / width, y / height]));
+    let corners = corners.map(|corners| shares(corners, page));
     StepPicture { stage: Stage::Straighten, image: Some(shrink(image)), corners, staffs: Vec::new() }
 }
 
-pub(crate) fn prepared(image: &Image) -> StepPicture {
-    StepPicture { stage: Stage::Prepare, image: Some(shrink(image)), corners: None, staffs: Vec::new() }
+/// What the networks read. `cropped` are the corners of the crop on the page as given.
+pub(crate) fn prepared(image: &Image, cropped: Option<Corners>, page: &Image) -> StepPicture {
+    let corners = cropped.map(|corners| shares(corners, page));
+    StepPicture { stage: Stage::Prepare, image: Some(shrink(image)), corners, staffs: Vec::new() }
 }
 
 /// The page with a colour for each kind of symbol.
@@ -97,17 +103,17 @@ mod tests {
 
     #[test]
     fn pictures_are_small_and_never_enlarged() {
-        assert_eq!(small_size(1920, 2716), (339, 480));
-        assert_eq!(small_size(4000, 3000), (480, 360));
+        assert_eq!(small_size(1920, 2716), (848, 1200));
+        assert_eq!(small_size(4000, 3000), (1200, 900));
         assert_eq!(small_size(300, 200), (300, 200));
-        assert_eq!(small_size(100_000, 3), (480, 1));
+        assert_eq!(small_size(100_000, 3), (1200, 1));
     }
 
     #[test]
     fn symbols_get_their_colours() {
-        let blank = || Image::filled(960, 960, 1, 0);
+        let blank = || Image::filled(2400, 2400, 1, 0);
         let mut notehead = blank();
-        (0..480).for_each(|y| notehead.row_mut(y)[..480].fill(1));
+        (0..1200).for_each(|y| notehead.row_mut(y)[..1200].fill(1));
         let found = InputPredictions {
             original: blank(),
             preprocessed: blank(),
@@ -118,7 +124,7 @@ mod tests {
             stems_rest: blank(),
         };
         let image = segmented(&found).image.unwrap();
-        assert_eq!((image.width, image.height, image.channels), (480, 480, 3));
-        assert_eq!((&image.row(10)[..3], &image.row(300)[..3]), (&[40, 40, 220][..], &[255; 3][..]));
+        assert_eq!((image.width, image.height, image.channels), (1200, 1200, 3));
+        assert_eq!((&image.row(10)[..3], &image.row(900)[..3]), (&[40, 40, 220][..], &[255; 3][..]));
     }
 }

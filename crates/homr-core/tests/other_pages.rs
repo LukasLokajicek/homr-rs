@@ -60,7 +60,7 @@ fn shows_each_step_and_the_staffs_in_the_order_they_are_read_in() {
     use homr_core::Stage::*;
     assert_eq!(pictures.iter().map(|p| p.stage).collect::<Vec<_>>(), [Prepare, Segmentation, Staffs]);
     let sizes: Vec<_> = pictures.iter().filter_map(|p| p.image.as_ref()).map(|i| (i.width, i.height)).collect();
-    assert!(sizes.len() == 2 && sizes[0] == sizes[1] && sizes[0].0.max(sizes[0].1) == 480, "{sizes:?}");
+    assert!(sizes.len() == 2 && sizes[0] == sizes[1] && sizes[0].0.max(sizes[0].1) == 1200, "{sizes:?}");
     // Coloured symbols on white.
     let symbols = pictures[1].image.as_ref().unwrap();
     assert!(symbols.data.chunks_exact(3).any(|p| p[0] != p[2]) && symbols.data.contains(&255));

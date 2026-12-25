@@ -9,8 +9,8 @@
  * A picture of an open book is read as two pages, the left one first. All that is sent about its stages then has `half`,
  * { isRight, fold }, as each stage comes for both; it is null for a single page.
  *
- * After a stage that made something to be seen it sends { type: 'picture', page, half, stage, image, corners, staffs }, small
- * enough for a miniature: see StepPicture in homr-wasm.
+ * After a stage that made something to be seen it sends { type: 'picture', page, half, stage, image, corners, staffs }: see
+ * StepPicture in homr-wasm.
  *
  * As long as such parts are missing it also sends { type: 'download', done, total }, in bytes, between all others: a
  * page is read as far as it goes meanwhile. Nothing is missing any more once `done` is `total`.
