@@ -3,7 +3,7 @@ mod common;
 mod recorded;
 use homr_core::*;
 use recorded::finish;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 const SIZE: (usize, usize) = (1920, 2500);
 const LINE: u8 = 120;
@@ -35,6 +35,7 @@ fn page() -> Image {
 /// Sees staff lines and clefs by how dark they are, and is of no more use after that.
 struct ByColour {
     clefs: bool,
+    tiles: Cell<usize>,
 }
 
 impl Networks for ByColour {
@@ -42,6 +43,7 @@ impl Networks for ByColour {
         if network != Network::Segmentation {
             return Err(Error::Network("enough".into()));
         }
+        self.tiles.set(self.tiles.get() + 1);
         let tile = &inputs[0].1.data;
         let pixels = 320 * 320;
         let mut data = vec![0.0; 6 * pixels];
@@ -73,10 +75,12 @@ impl Monitor for Turns {
     }
 }
 
-fn turns(photo: &Image, clefs: bool, straighten: bool) -> (Vec<u8>, Option<Error>) {
+/// How a photo was turned, how it ended, and how many tiles were segmented.
+fn turns(photo: &Image, clefs: bool, straighten: bool) -> (Vec<u8>, Option<Error>, usize) {
     let turns = Turns::default();
-    let read = finish(Piece::new(ReadOptions { straighten }).read(photo, &ByColour { clefs }, &turns));
-    (turns.0.into_inner(), read.err())
+    let networks = ByColour { clefs, tiles: Cell::new(0) };
+    let read = finish(Piece::new(ReadOptions { straighten }).read(photo, &networks, &turns));
+    (turns.0.into_inner(), read.err(), networks.tiles.get())
 }
 
 #[test]
@@ -98,10 +102,21 @@ fn finds_which_way_is_up() {
     let enough = Some(Error::Network("enough".into()));
     // Turned by so much, it is first tried as it is or from its side, and turned over if that is upside down.
     for (quarters, expected) in [(0, vec![0]), (1, vec![1, 3]), (2, vec![0, 2]), (3, vec![1])] {
-        assert_eq!(turns(&turn(&page, quarters), true, true), (expected, enough.clone()), "{quarters}");
+        let (turned, error, _) = turns(&turn(&page, quarters), true, true);
+        assert_eq!((turned, error), (expected, enough.clone()), "{quarters}");
     }
     // As native homr does.
-    assert_eq!(turns(&turn(&page, 2), true, false), (vec![], enough));
+    let (turned, error, _) = turns(&turn(&page, 2), true, false);
+    assert_eq!((turned, error), (vec![], enough));
+}
+
+#[test]
+fn sees_at_the_top_that_a_page_is_upside_down() {
+    let page = page();
+    let (_, _, once) = turns(&page, true, true);
+    let (turned, _, tiles) = turns(&turn(&page, 2), true, true);
+    assert_eq!(turned, [0, 2]);
+    assert!(tiles > once && tiles <= once * 3 / 2, "{tiles} tiles instead of {once}");
 }
 
 #[test]

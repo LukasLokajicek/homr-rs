@@ -1,12 +1,12 @@
 //! homr/main.py: process_image and run_homr, with what homr-web's src/homr/processImage.ts adds to them: where the
 //! lines of music are, how long the music is and where the time goes. Left out: the detection of titles.
 use crate::layout::{count_measures, count_quarters, line_starts, lines_of, system_bounds, LineLayout};
-use crate::model::Staff;
+use crate::model::{InputPredictions, Staff};
 use crate::music_xml_generator::{generate_xml, last_time_signatures, TimeSignature};
 use crate::numpy::median;
 use crate::point_mapping::{chain, undo_crop, undo_resize, PointF, PointMapping};
 use crate::relieur::process_concat;
-use crate::segmentation::tile_count;
+use crate::segmentation::{segment_looking, tile_count};
 use crate::spread::{find_fold, Cut, Fold};
 use crate::staff_parsing::parse_staffs;
 use crate::staff_relations::relate_staffs;
@@ -31,6 +31,10 @@ pub enum Stage {
 
 /// Pages of which fewer percent of the staffs start with a clef are also looked at upside down.
 const FEWEST_CLEFS: usize = 75;
+
+/// The same for the staffs at the top of a page, which are looked at first. So few of them may miss a clef by chance.
+const FEWEST_CLEFS_AT_TOP: usize = 50;
+const FEWEST_STAFFS_AT_TOP: usize = 2;
 
 /// The caller's side of a long reading. `()` has no clock and listens to nothing.
 pub trait Monitor {
@@ -318,7 +322,11 @@ async fn read_flattened<M: Monitor>(
     let Prepared { image, preprocessed, .. } = prepared;
     let tiles = tile_count(preprocessed.width, preprocessed.height);
     let counted = Counted::new(networks, monitor, Stage::Segmentation, tiles);
-    let predictions = segment(&counted, image, preprocessed).await?;
+    let predictions = if stages.upright {
+        segment_looking(&counted, image, preprocessed, starts_upright).await?
+    } else {
+        segment(&counted, image, preprocessed).await?
+    };
     stages.show(|| step_pictures::segmented(&predictions));
     stages.end(Stage::Segmentation);
 
@@ -353,6 +361,22 @@ async fn read_flattened<M: Monitor>(
         xml,
         PageInfo { turned: 0, staves, staff_space: space, fold: None, straightened, unbent, seconds, lines, quarters },
     ))
+}
+
+/// Fails with `UpsideDown` where the staffs at the top of a page start without a clef, so that the rest need not be
+/// segmented. Gives whether they were enough to tell.
+fn starts_upright(top: InputPredictions) -> Result<bool, Error> {
+    let found = clean_predictions(top).and_then(|top| Ok((detect_single_staffs(&top)?, top)));
+    // Nothing to see yet, or a staff cut in two that makes no sense.
+    let Ok((staffs, top)) = found else { return Ok(false) };
+    if staffs.len() < FEWEST_STAFFS_AT_TOP {
+        return Ok(false);
+    }
+    match start_with_clefs(&staffs, &top.clefs_keys) {
+        clefs if clefs < FEWEST_CLEFS_AT_TOP => Err(Error::UpsideDown(clefs)),
+        // In between, the next row may tell.
+        clefs => Ok(clefs >= FEWEST_CLEFS),
+    }
 }
 
 /// What was found on the pages of one picture, taken together: none, one, or the two of an open book.
