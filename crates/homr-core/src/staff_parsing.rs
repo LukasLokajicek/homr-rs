@@ -281,6 +281,21 @@ pub fn join_voices(readings: &Readings, parts: &[Vec<usize>], layout: &[bool]) -
     layout.iter().enumerate().map(voice_of).collect()
 }
 
+/// The voice, system and place in the system of each staff, one voice after the other.
+fn reading_order(parts: &[Vec<usize>], voices: usize) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+    let place_of = |voice, system: usize| parts[system].iter().position(|&part| part == voice);
+    (0..voices).flat_map(move |voice| {
+        (0..parts.len()).filter_map(move |system| Some((voice, system, place_of(voice, system)?)))
+    })
+}
+
+/// The staffs in the order `parse_staffs` reads them in.
+pub(crate) fn staffs_in_reading_order(staffs: &[MultiStaff]) -> Vec<Staff> {
+    let (staffs, parts) = assign_voices(staffs);
+    let voices = staffs.iter().map(|row| row.staffs.len()).max().unwrap_or(0);
+    reading_order(&parts, voices).map(|(_, system, place)| (*staffs[system].staffs[place]).clone()).collect()
+}
+
 /// Reads all staffs of a gray page: the symbols of each voice, where a grand staff is one voice.
 ///
 /// `page_to_input_image` takes the coordinates of the page back to the picture as given, for `image_coordinates`.
@@ -295,14 +310,11 @@ pub async fn parse_staffs(
     let largest = staffs.iter().find(|row| row.staffs.len() == number_of_voices).ok_or(Error::NoStaffs)?;
     let regions = StaffRegions::new(&staffs);
     let mut readings = Readings::new();
-    for voice in 0..number_of_voices {
-        for (system, row) in staffs.iter().enumerate() {
-            let Some(place) = parts[system].iter().position(|&part| part == voice) else { continue };
-            let staff = &row.staffs[place];
-            let symbols = parse_staff_image(staff, page, &regions, networks, &page_to_input_image).await?;
-            if !symbols.is_empty() {
-                readings.insert((system, voice), symbols);
-            }
+    for (voice, system, place) in reading_order(&parts, number_of_voices) {
+        let staff = &staffs[system].staffs[place];
+        let symbols = parse_staff_image(staff, page, &regions, networks, &page_to_input_image).await?;
+        if !symbols.is_empty() {
+            readings.insert((system, voice), symbols);
         }
     }
     Ok(join_voices(&readings, &parts, &layout(largest)))
