@@ -6,9 +6,9 @@ use crate::prepare::target_size;
 use homr_cv::*;
 
 /// Staff lines of narrower photos are too close together, and those of long strips too few.
-const NARROWEST: usize = 800;
+pub(crate) const NARROWEST: usize = 800;
 /// Staff lines are looked for in columns this far apart.
-const COLUMN_STEP: usize = 12;
+pub(crate) const COLUMN_STEP: usize = 12;
 /// How far to each side a piece of a line is followed, and in what steps.
 const REACH: i32 = 24;
 const REACH_STEP: usize = 4;
@@ -18,7 +18,7 @@ const SLOPE_STEP: f64 = 0.04;
 /// This far above and below a staff line there is paper.
 const BESIDE: usize = 4;
 /// Fewer pieces of lines than this are no page of music.
-const FEWEST_PIECES: usize = 1000;
+pub(crate) const FEWEST_PIECES: usize = 1000;
 /// The share of the pieces that must follow the shape found. The rest are beams, slurs and letters.
 const LEAST_SHARE: f64 = 0.4;
 /// Pages whose lines rise or fall by less than this share of the width are left alone: homr levels each staff itself.
@@ -71,10 +71,10 @@ pub struct Bend {
 }
 
 /// A short piece of a dark line.
-struct Piece {
-    x: f64,
-    y: f64,
-    slope: f64,
+pub(crate) struct Piece {
+    pub x: f64,
+    pub y: f64,
+    pub slope: f64,
     contrast: f64,
 }
 
@@ -132,7 +132,7 @@ fn pieces_in_column(gray: &Image, x: usize, pieces: &mut Vec<Piece>) {
     }
 }
 
-fn find_pieces(gray: &Image) -> Vec<Piece> {
+pub(crate) fn find_pieces(gray: &Image) -> Vec<Piece> {
     let mut pieces = Vec::new();
     for x in (REACH as usize..gray.width - REACH as usize).step_by(COLUMN_STEP) {
         on_its_own(|| pieces_in_column(gray, x, &mut pieces));

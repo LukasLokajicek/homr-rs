@@ -2,11 +2,14 @@
  * homr in a browser: the pictures, the networks on onnxruntime-web and the reading, off the page's thread.
  *
  * It is sent { files, straighten, gpu, strips }, `files` being pictures, one page each. It answers with
- * { type: 'status', text }, { type: 'progress', page, stage, done, total }, { type: 'page', page, result } and, at the
+ * { type: 'status', text }, { type: 'progress', page, half, stage, done, total }, { type: 'page', page, result } and, at the
  * end, { type: 'done', musicXml } or { type: 'error', message, kind }. After an error of the kind 'stopped' this worker
  * is of no more use, and one of the kind 'download' is that a part of the reader could not be downloaded.
  *
- * After a stage that made something to be seen it sends { type: 'picture', page, stage, image, corners, staffs }, small
+ * A picture of an open book is read as two pages, the left one first. All that is sent about its stages then has `half`,
+ * { isRight, fold }, as each stage comes for both; it is null for a single page.
+ *
+ * After a stage that made something to be seen it sends { type: 'picture', page, half, stage, image, corners, staffs }, small
  * enough for a miniature: see StepPicture in homr-wasm.
  *
  * As long as such parts are missing it also sends { type: 'download', done, total }, in bytes, between all others: a
@@ -146,10 +149,14 @@ async function read({ files, straighten, gpu, strips }) {
   try {
     for (const [index, file] of files.entries()) {
       const page = index + 1;
-      networks.progress = (stage, done, total) => postMessage({ type: 'progress', page, stage, done, total });
+      let half = null;
+      networks.half = (next) => {
+        half = next;
+      };
+      networks.progress = (stage, done, total) => postMessage({ type: 'progress', page, half, stage, done, total });
       networks.picture = (picture) => {
         const transfer = picture.image ? [picture.image.data.buffer] : [];
-        postMessage({ type: 'picture', page, ...picture }, transfer);
+        postMessage({ type: 'picture', page, half, ...picture }, transfer);
       };
       const { pixels, width, height } = await decodePicture(file);
       postMessage({ type: 'page', page, result: await reader.read(pixels, width, height, networks, strips) });
