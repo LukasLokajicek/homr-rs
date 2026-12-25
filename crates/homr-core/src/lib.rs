@@ -36,6 +36,7 @@ pub mod symbols;
 pub mod system_repair;
 pub mod transformer;
 pub mod triplet_restoration;
+mod turn;
 mod unbend;
 pub mod xml;
 
@@ -50,4 +51,5 @@ pub use single_staffs::{clean_predictions, detect_single_staffs, find_bar_lines,
 pub use spread::{find_fold, Fold};
 pub use step_pictures::StepPicture;
 pub use straighten::{find_paper, straighten, Corners, NotStraightened, Straightened};
+pub use turn::{count_lines, is_sideways, turn};
 pub use unbend::{unbend, Bend, Unbent};

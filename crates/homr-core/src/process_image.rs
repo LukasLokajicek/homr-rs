@@ -12,6 +12,7 @@ use crate::staff_parsing::parse_staffs;
 use crate::staff_relations::relate_staffs;
 use crate::step_pictures::{self, StepPicture};
 use crate::system_repair::repair_systems;
+use crate::turn::{is_sideways, start_with_clefs, turn};
 use crate::xml::Element;
 use crate::*;
 use homr_cv::transform_point;
@@ -27,6 +28,9 @@ pub enum Stage {
     Parsing,
     MusicXml,
 }
+
+/// Pages of which fewer percent of the staffs start with a clef are also looked at upside down.
+const FEWEST_CLEFS: usize = 75;
 
 /// The caller's side of a long reading. `()` has no clock and listens to nothing.
 pub trait Monitor {
@@ -44,6 +48,10 @@ pub trait Monitor {
     fn wants_pictures(&self) -> bool {
         false
     }
+
+    /// Called before a picture is read, if it may be turned, and again if it turns out to be upside down: it is then turned
+    /// clockwise by so many right angles. All places told about after that are those on the turned picture.
+    fn turn(&self, _quarters: u8) {}
 
     /// Called before each of the two pages of an open book is read, the left one first. All stages then come for each.
     fn half(&self, _half: Half) {}
@@ -97,7 +105,7 @@ impl<M: Monitor> Monitor for CutOut<'_, M> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOptions {
-    /// Reads the two pages of an open book one after the other, and straightens photos of pages first, by the edges of
+    /// Turns pictures that lie on their side or upside down, reads the two pages of an open book one after the other, and straightens photos of pages first, by the edges of
     /// the paper or else by the staff lines. Without it, results are those of native homr.
     pub straighten: bool,
 }
@@ -111,6 +119,8 @@ impl Default for ReadOptions {
 /// What reading a page found, besides its MusicXML.
 #[derive(Clone, Debug, Default)]
 pub struct PageInfo {
+    /// By how many right angles the picture was turned clockwise before it was read. All places below are on the turned one.
+    pub turned: u8,
     /// Staffs found, two for each grand staff; 0 for a page without any, which is skipped.
     pub staves: usize,
     /// The median distance between staff lines, in pixels of the page as given; 0 without staffs.
@@ -132,6 +142,8 @@ pub struct PageInfo {
 /// Says when a stage starts, and measures it.
 struct Stages<'a, M> {
     monitor: &'a M,
+    /// Whether to stop at a page that seems to be upside down.
+    upright: bool,
     started: f64,
     seconds: Vec<(Stage, f64)>,
 }
@@ -243,7 +255,19 @@ pub async fn read_page(
     options: ReadOptions,
     inherited: &[Option<TimeSignature>],
 ) -> Result<(Element, PageInfo), Error> {
-    let mut stages = Stages { monitor, started: monitor.now(), seconds: Vec::new() };
+    read_facing(page, networks, monitor, options, inherited, false).await
+}
+
+/// Reads a page. With `upright` it fails with `UpsideDown` where most staffs start without a clef.
+async fn read_facing(
+    page: &Image,
+    networks: &impl Networks,
+    monitor: &impl Monitor,
+    options: ReadOptions,
+    inherited: &[Option<TimeSignature>],
+    upright: bool,
+) -> Result<(Element, PageInfo), Error> {
+    let mut stages = Stages { monitor, upright, started: monitor.now(), seconds: Vec::new() };
     if options.straighten {
         // The shape found may be wrong, and the page may be read without it.
         for flatten in [by_edges, by_staff_lines] {
@@ -301,6 +325,10 @@ async fn read_flattened<M: Monitor>(
     stages.start(Stage::Staffs);
     let predictions = clean_predictions(predictions)?;
     let staffs = detect_single_staffs(&predictions)?;
+    let clefs = start_with_clefs(&staffs, &predictions.clefs_keys);
+    if stages.upright && clefs < FEWEST_CLEFS {
+        return Err(Error::UpsideDown(clefs));
+    }
     let space = staff_space(&staffs, &to_page);
     let systems = repair_systems(relate_staffs(networks, &predictions, staffs).await?)?;
     let gray = predictions.preprocessed;
@@ -321,7 +349,10 @@ async fn read_flattened<M: Monitor>(
     stages.end(Stage::MusicXml);
 
     let seconds = std::mem::take(&mut stages.seconds);
-    Ok((xml, PageInfo { staves, staff_space: space, fold: None, straightened, unbent, seconds, lines, quarters }))
+    Ok((
+        xml,
+        PageInfo { turned: 0, staves, staff_space: space, fold: None, straightened, unbent, seconds, lines, quarters },
+    ))
 }
 
 /// What was found on the pages of one picture, taken together: none, one, or the two of an open book.
@@ -368,6 +399,62 @@ impl Piece {
         networks: &impl Networks,
         monitor: &impl Monitor,
     ) -> Result<PageInfo, Error> {
+        if !self.options.straighten {
+            return self.read_turned(page, networks, monitor, false).await;
+        }
+        let started = monitor.now();
+        monitor.progress(Stage::Straighten, 0, 1);
+        let first = is_sideways(page) as u8;
+        let looked_for = monitor.now() - started;
+        // Staff lines look the same upside down.
+        let mut clefs = [0; 2];
+        let mut read = None;
+        for (i, clefs) in clefs.iter_mut().enumerate() {
+            match self.read_at(page, first + 2 * i as u8, networks, monitor, true).await {
+                Err(Error::UpsideDown(found)) => *clefs = found,
+                result => {
+                    read = Some(result);
+                    break;
+                }
+            }
+        }
+        let read = match read {
+            Some(read) => read,
+            // Clefs are hard to see on this page: the better one of both.
+            None => self.read_at(page, first + 2 * (clefs[1] > clefs[0]) as u8, networks, monitor, false).await,
+        };
+        let mut info = read?;
+        if let Some((_, seconds)) = info.seconds.iter_mut().find(|(stage, _)| *stage == Stage::Straighten) {
+            *seconds += looked_for;
+        }
+        Ok(info)
+    }
+
+    /// Reads a picture after turning it clockwise by so many right angles.
+    async fn read_at(
+        &mut self,
+        page: &Image,
+        quarters: u8,
+        networks: &impl Networks,
+        monitor: &impl Monitor,
+        upright: bool,
+    ) -> Result<PageInfo, Error> {
+        monitor.turn(quarters);
+        let info = if quarters == 0 {
+            self.read_turned(page, networks, monitor, upright).await?
+        } else {
+            self.read_turned(&turn(page, quarters), networks, monitor, upright).await?
+        };
+        Ok(PageInfo { turned: quarters, ..info })
+    }
+
+    async fn read_turned(
+        &mut self,
+        page: &Image,
+        networks: &impl Networks,
+        monitor: &impl Monitor,
+        upright: bool,
+    ) -> Result<PageInfo, Error> {
         let started = monitor.now();
         let fold = if self.options.straighten {
             monitor.progress(Stage::Straighten, 0, 1);
@@ -378,7 +465,7 @@ impl Piece {
         let looked_for = monitor.now() - started;
         let mut read = Vec::new();
         match fold {
-            None => match read_page(page, networks, monitor, self.options, &self.times).await {
+            None => match read_facing(page, networks, monitor, self.options, &self.times, upright).await {
                 Err(Error::NoStaffs) => {}
                 result => read.push(result?),
             },
@@ -390,7 +477,9 @@ impl Piece {
                     let cut_out = CutOut { monitor, left: share(left), width: share(image.width) };
                     let times = read.last().map(|(xml, _)| last_time_signatures(xml));
                     let times = times.as_ref().unwrap_or(&self.times);
-                    match read_page(&image, networks, &cut_out, self.options, times).await {
+                    // The first page with staffs tells for both.
+                    let upright = upright && read.is_empty();
+                    match read_facing(&image, networks, &cut_out, self.options, times, upright).await {
                         Err(Error::NoStaffs) => {}
                         result => {
                             let (xml, mut info) = result?;

@@ -13,14 +13,20 @@ let started;
 const seconds = () => `${((performance.now() - started) / 1000).toFixed(1)} s`;
 
 /** The picture with the edges of the sheet and the top staff of each system, as the reading gave them. */
-async function draw(file, { lines, straightened }) {
+async function draw(file, { turned, lines, straightened }) {
   const picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const scale = Math.min(1, 1200 / picture.width);
+  const [width, height] = turned % 2 ? [picture.height, picture.width] : [picture.width, picture.height];
+  const scale = Math.min(1, 1200 / width);
   const canvas = document.createElement('canvas');
-  canvas.width = picture.width * scale;
-  canvas.height = picture.height * scale;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
   const context = canvas.getContext('2d');
-  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  context.save();
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.rotate((turned * Math.PI) / 2);
+  context.scale(scale, scale);
+  context.drawImage(picture, -picture.width / 2, -picture.height / 2);
+  context.restore();
   picture.close();
   context.lineWidth = 3;
   context.font = '20px sans-serif';

@@ -2,7 +2,7 @@
 mod host;
 
 use homr_core::layout::{strips_of, Bounds, LineLayout, Strip};
-use homr_core::{Error, Image, PageInfo, Piece, ReadOptions, StepPicture};
+use homr_core::{turn, Error, Image, PageInfo, Piece, ReadOptions, StepPicture};
 use homr_cv::on_its_own;
 use host::{stage_name, Host, JsHost};
 use js_sys::{Array, Object, Reflect, Uint8ClampedArray};
@@ -21,6 +21,11 @@ export interface Strip {
 }
 
 export interface PageResult {
+  /**
+   * By how many right angles the picture was turned clockwise before it was read. All places here are those on the turned
+   * one, which `the page as given` then means.
+   */
+  turned: number;
   /** Staffs found; 0 for a page without any, which is skipped. */
   staves: number;
   /** The median distance between staff lines, in pixels of the page as given. */
@@ -113,6 +118,7 @@ fn strip(strip: Strip) -> JsValue {
 fn page_result(info: &PageInfo, width: usize, strips: Vec<Strip>) -> JsValue {
     let seconds: Vec<_> = info.seconds.iter().map(|&(stage, seconds)| (stage_name(stage), seconds.into())).collect();
     object(&[
+        ("turned", info.turned.into()),
         ("staves", info.staves.into()),
         ("staffSpace", info.staff_space.into()),
         ("fold", info.fold.map_or(JsValue::NULL, |fold| points(fold.shares(width)))),
@@ -130,7 +136,7 @@ fn js_error(error: Error) -> JsValue {
         Error::NoStaffs => "no-music",
         Error::Shape { .. } => "shape",
         Error::Network(_) => "network",
-        Error::Unreadable(_) => "unreadable",
+        Error::UpsideDown(_) | Error::Unreadable(_) => "unreadable",
     };
     let result = js_sys::Error::new(&error.to_string());
     let _ = Reflect::set(&result, &"kind".into(), &kind.into());
@@ -171,7 +177,7 @@ pub struct Reader {
 
 #[wasm_bindgen]
 impl Reader {
-    /// `straighten`: takes the perspective and the shadows off photos of a sheet first, or flattens a bent page. Without it, the results are
+    /// `straighten`: turns pictures the right way up, reads both pages of an open book, and takes the perspective and the shadows off photos of a sheet first, or flattens a bent page. Without it, the results are
     /// those of native homr.
     #[wasm_bindgen(constructor)]
     pub fn new(straighten: bool) -> Self {
@@ -195,7 +201,8 @@ impl Reader {
         let page = to_bgr(pixels, width, height)?;
         let host = Host(host);
         let info = self.piece.read(&page, &host, &host).await.map_err(js_error)?;
-        let strips = if strips { strips_of(&page, &info.lines) } else { Vec::new() };
+        let strips = if strips { strips_of(&turn(&page, info.turned), &info.lines) } else { Vec::new() };
+        let width = if info.turned % 2 == 0 { width } else { height };
         Ok(page_result(&info, width, strips).unchecked_into())
     }
 

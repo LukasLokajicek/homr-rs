@@ -1,6 +1,7 @@
 /** The host with networks that only record what they are given: node --test js/networks.test.mjs */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { howFarOff, KNOWN } from './check.mjs';
 import { loadNetworks, MODELS, Networks } from './networks.mjs';
 
 class Tensor {
@@ -62,4 +63,77 @@ test('a wrong model file is refused, and loaded again at the next try', async ()
   await assert.rejects(run(), /is not the file it should be/);
   await assert.rejects(run(), /is not the file it should be/);
   assert.equal(loaded.filter((file) => file === MODELS[0].file).length, 2);
+});
+
+/** Runs a network where the graphics chip gives `numbersOf(name)`, and gives the providers of the sessions made and released. */
+async function onChip(name, numbersOf) {
+  const made = [];
+  const released = [];
+  const create = async (_bytes, { executionProviders: [provider] }) => {
+    made.push(provider);
+    const run = async () => ({ out: { data: Float32Array.from(numbersOf(name)), dims: [128] } });
+    return { inputNames: ['in'], outputNames: ['out'], run, release: async () => released.push(provider) };
+  };
+  // The file is made up, so its checksum has to be too.
+  const model = MODELS.find((m) => m.name === name);
+  const { sha256 } = model;
+  model.sha256 = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81';
+  try {
+    const networks = loadNetworks({ Tensor, InferenceSession: { create } }, async () => Uint8Array.of(1, 2, 3), () => ['webgpu', 'wasm']);
+    await networks.run(name, []);
+  } finally {
+    model.sha256 = sha256;
+  }
+  return { made, released };
+}
+
+test('a network stays on a graphics chip that gives the right numbers', async () => {
+  for (const name of Object.keys(KNOWN)) {
+    const almost = KNOWN[name].numbers.map((v) => v * 1.0001);
+    assert.deepEqual(await onChip(name, () => almost), { made: ['webgpu'], released: [] });
+  }
+});
+
+test('a network moves to the processor when the graphics chip gives wrong numbers or fails', async () => {
+  const wrong = [
+    (name) => KNOWN[name].numbers.map((v, i) => (i % 9 ? v : -v)),
+    (name) => KNOWN[name].numbers.map(() => NaN),
+    (name) => KNOWN[name].numbers.map(() => 0),
+    () => assert.fail('no memory'),
+  ];
+  for (const name of Object.keys(KNOWN)) {
+    // The session on the processor is not tried out, so the last run is the one asked for.
+    for (const numbersOf of wrong.slice(0, 3)) {
+      assert.deepEqual(await onChip(name, numbersOf), { made: ['webgpu', 'wasm'], released: ['webgpu'] });
+    }
+  }
+  let calls = 0;
+  const failsOnce = (name) => (calls++ ? KNOWN[name].numbers : wrong[3]());
+  assert.deepEqual((await onChip('segmentation', failsOnce)).made, ['webgpu', 'wasm']);
+});
+
+test('a graphics chip that was wrong once is not used again', async () => {
+  const made = [];
+  const create = async (_bytes, { executionProviders: [provider] }) => {
+    made.push(provider);
+    return { inputNames: ['in'], outputNames: ['out'], run: async () => ({ out: { data: new Float32Array(128) } }), release: async () => {} };
+  };
+  const models = MODELS.filter((m) => KNOWN[m.name]);
+  const sums = models.map((m) => m.sha256);
+  models.forEach((m) => (m.sha256 = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81'));
+  try {
+    const networks = loadNetworks({ Tensor, InferenceSession: { create } }, async () => Uint8Array.of(1, 2, 3), () => ['webgpu', 'wasm']);
+    await networks.run('segmentation', []);
+    await networks.run('encoder', []);
+  } finally {
+    models.forEach((m, i) => (m.sha256 = sums[i]));
+  }
+  assert.deepEqual(made, ['webgpu', 'wasm', 'wasm']);
+});
+
+test('the known numbers are there and tell a wrong result', () => {
+  for (const [name, { numbers }] of Object.entries(KNOWN)) {
+    assert.equal(numbers.length, 128);
+    assert.equal(howFarOff(name, numbers), 0);
+  }
 });
