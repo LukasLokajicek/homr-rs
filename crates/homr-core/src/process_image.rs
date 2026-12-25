@@ -9,6 +9,7 @@ use crate::relieur::process_concat;
 use crate::segmentation::tile_count;
 use crate::staff_parsing::parse_staffs;
 use crate::staff_relations::relate_staffs;
+use crate::step_pictures::{self, StepPicture};
 use crate::system_repair::repair_systems;
 use crate::xml::Element;
 use crate::*;
@@ -37,6 +38,14 @@ pub trait Monitor {
     /// other stages have one. A flattened page on which no staffs are found is read again as given: the stages from
     /// `Prepare` on then come a second time.
     fn progress(&self, _stage: Stage, _done: usize, _total: usize) {}
+
+    /// Whether `picture` is to be called.
+    fn wants_pictures(&self) -> bool {
+        false
+    }
+
+    /// Called after `Straighten`, if it changed the page, and after `Prepare`, `Segmentation` and `Staffs`.
+    fn picture(&self, _picture: StepPicture) {}
 }
 
 impl Monitor for () {}
@@ -83,6 +92,12 @@ struct Stages<'a, M> {
 impl<M: Monitor> Stages<'_, M> {
     fn start(&self, stage: Stage) {
         self.monitor.progress(stage, 0, 1);
+    }
+
+    fn show(&self, picture: impl FnOnce() -> StepPicture) {
+        if self.monitor.wants_pictures() {
+            self.monitor.picture(picture());
+        }
     }
 
     /// The time since the last stage ended goes to this one, also if it is done again.
@@ -183,6 +198,9 @@ pub async fn read_page(
     if options.straighten {
         stages.start(Stage::Straighten);
         flat = flatten(page);
+        if let Some(Flat { image, corners, .. }) = &flat {
+            stages.show(|| step_pictures::straightened(image, *corners, page));
+        }
         stages.end(Stage::Straighten);
     }
     let unbent = flat.as_ref().is_some_and(|f| f.corners.is_none());
@@ -210,12 +228,14 @@ async fn read_flattened<M: Monitor>(
     let straightened = flat.as_ref().and_then(|f| f.corners);
     let unbent = flat.is_some() && straightened.is_none();
     let to_page = undo_prepare(&prepared, flat.map(|f| f.to_photo));
+    stages.show(|| step_pictures::prepared(&prepared.preprocessed));
     stages.end(Stage::Prepare);
 
     let Prepared { image, preprocessed, .. } = prepared;
     let tiles = tile_count(preprocessed.width, preprocessed.height);
     let counted = Counted::new(networks, monitor, Stage::Segmentation, tiles);
     let predictions = segment(&counted, image, preprocessed).await?;
+    stages.show(|| step_pictures::segmented(&predictions));
     stages.end(Stage::Segmentation);
 
     stages.start(Stage::Staffs);
@@ -225,6 +245,7 @@ async fn read_flattened<M: Monitor>(
     let systems = repair_systems(relate_staffs(networks, &predictions, staffs).await?)?;
     let gray = predictions.preprocessed;
     let staffs = || systems.iter().flat_map(|system| &system.staffs);
+    stages.show(|| step_pictures::staffs(&systems, gray.width, gray.height));
     let staves = staffs().map(|staff| 1 + staff.is_grandstaff as usize).sum();
     stages.end(Stage::Staffs);
 

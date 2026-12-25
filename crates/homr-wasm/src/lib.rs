@@ -1,8 +1,8 @@
 //! homr-core for JavaScript: reads pages one after another into MusicXML. The networks are the host's (js/).
 mod host;
 
-use homr_core::layout::{strips_of, LineLayout, Strip};
-use homr_core::{Error, Image, PageInfo, Piece, ReadOptions};
+use homr_core::layout::{strips_of, Bounds, LineLayout, Strip};
+use homr_core::{Corners, Error, Image, PageInfo, Piece, ReadOptions, StepPicture};
 use homr_cv::on_its_own;
 use host::{stage_name, Host, JsHost};
 use js_sys::{Array, Object, Reflect, Uint8ClampedArray};
@@ -61,15 +61,36 @@ fn array<T>(items: impl IntoIterator<Item = T>, to_js: impl Fn(T) -> JsValue) ->
     items.into_iter().map(to_js).collect::<Array>().into()
 }
 
+fn sides(b: &Bounds) -> [(&'static str, JsValue); 4] {
+    [("top", b.top.into()), ("bottom", b.bottom.into()), ("left", b.left.into()), ("right", b.right.into())]
+}
+
 fn line(line: &LineLayout) -> JsValue {
-    let b = line.bounds;
-    let measure = line.measure.into();
+    let mut properties = vec![("measure", line.measure.into())];
+    properties.extend(sides(&line.bounds));
+    object(&properties)
+}
+
+fn corners(corners: Corners) -> JsValue {
+    array(corners, |p: [f64; 2]| array(p, JsValue::from))
+}
+
+/// RGBA from gray or BGR.
+fn to_rgba(image: &Image) -> Vec<u8> {
+    let channels = image.channels;
+    image.data.chunks_exact(channels).flat_map(|p| [p[channels - 1], p[channels / 2], p[0], 255]).collect()
+}
+
+fn step_picture(picture: &StepPicture) -> JsValue {
+    let image = picture.image.as_ref().map_or(JsValue::NULL, |image| {
+        let data = Uint8ClampedArray::from(&to_rgba(image)[..]).into();
+        object(&[("width", image.width.into()), ("height", image.height.into()), ("data", data)])
+    });
     object(&[
-        ("measure", measure),
-        ("top", b.top.into()),
-        ("bottom", b.bottom.into()),
-        ("left", b.left.into()),
-        ("right", b.right.into()),
+        ("stage", stage_name(picture.stage).into()),
+        ("image", image),
+        ("corners", picture.corners.map_or(JsValue::NULL, corners)),
+        ("staffs", array(&picture.staffs, |bounds| object(&sides(bounds)))),
     ])
 }
 
@@ -86,7 +107,6 @@ fn strip(strip: Strip) -> JsValue {
 
 fn page_result(info: &PageInfo, strips: Vec<Strip>) -> JsValue {
     let seconds: Vec<_> = info.seconds.iter().map(|&(stage, seconds)| (stage_name(stage), seconds.into())).collect();
-    let corners = |corners| array(corners, |p: [f64; 2]| array(p, JsValue::from));
     object(&[
         ("staves", info.staves.into()),
         ("staffSpace", info.staff_space.into()),

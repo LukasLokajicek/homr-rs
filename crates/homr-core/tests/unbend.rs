@@ -327,8 +327,14 @@ fn a_page_without_staffs_is_read_again_as_given() {
         }
     }
     #[derive(Default)]
-    struct Seen(RefCell<Vec<Stage>>);
+    struct Seen(RefCell<Vec<Stage>>, RefCell<Vec<(Stage, bool)>>);
     impl Monitor for Seen {
+        fn wants_pictures(&self) -> bool {
+            true
+        }
+        fn picture(&self, picture: StepPicture) {
+            self.1.borrow_mut().push((picture.stage, picture.corners.is_some()));
+        }
         fn progress(&self, stage: Stage, done: usize, _: usize) {
             if done == 0 {
                 self.0.borrow_mut().push(stage);
@@ -339,14 +345,18 @@ fn a_page_without_staffs_is_read_again_as_given() {
         let seen = Seen::default();
         let result = recorded::finish(read_page(photo, &Nothing, &seen, ReadOptions::default(), &[]));
         assert_eq!(result.err(), Some(Error::NoStaffs));
-        seen.0.into_inner()
+        (seen.0.into_inner(), seen.1.into_inner())
     };
     use Stage::*;
     let once = [Prepare, Segmentation, Staffs];
     let bent = Scene::new(|t| 0.6 - 1.2 * t).photo(&page());
-    assert_eq!(read(&bent), [&[Straighten], &once[..], &once[..]].concat());
+    let (stages, pictures) = read(&bent);
+    assert_eq!(stages, [&[Straighten], &once[..], &once[..]].concat());
+    // Flattened by its staff lines, so without corners.
+    let shown = [(Prepare, false), (Segmentation, false)];
+    assert_eq!(pictures, [&[(Straighten, false)], &shown[..], &shown[..]].concat());
     let flat = Scene::new(|_| 0.0).photo(&page());
-    assert_eq!(read(&flat), [&[Straighten], &once[..]].concat());
+    assert_eq!(read(&flat), ([&[Straighten], &once[..]].concat(), shown.to_vec()));
 }
 
 /// Low strips of a tilted page: at the sides the lines lie far beyond the picture.

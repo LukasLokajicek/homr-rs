@@ -1,5 +1,5 @@
 //! The networks and the clock, which JavaScript has.
-use homr_core::{DecodedStaff, Error, Monitor, Network, Networks, Stage, Tensor};
+use homr_core::{DecodedStaff, Error, Monitor, Network, Networks, Stage, StepPicture, Tensor};
 use js_sys::{Array, Float32Array, Int32Array};
 use wasm_bindgen::prelude::*;
 
@@ -27,6 +27,19 @@ export interface Host {
    * from 'prepare' on come a second time if a flattened page is read again as given.
    */
   progress(stage: Stage, done: number, total: number): void;
+  /** Called with a small picture of the page after a stage that made something to be seen. */
+  picture(picture: StepPicture): void;
+}
+
+export interface StepPicture {
+  /** The stage that is done: 'straighten', only if it changed the page, 'prepare', 'segmentation' or 'staffs'. */
+  stage: Stage;
+  /** The page after it in RGBA; null after 'staffs', which leaves the one of 'prepare' as it is. */
+  image: { width: number; height: number; data: Uint8ClampedArray } | null;
+  /** The corners of the paper as shares of the page as given, from the top left clockwise, if it was straightened by them. */
+  corners: [number, number][] | null;
+  /** After 'staffs': where they are, as shares of the picture of 'prepare', in the order they are read in. */
+  staffs: { top: number; bottom: number; left: number; right: number }[];
 }
 "#;
 
@@ -40,6 +53,8 @@ extern "C" {
     async fn read_staff(this: &JsHost, image: JsTensor) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method)]
     fn progress(this: &JsHost, stage: &str, done: usize, total: usize);
+    #[wasm_bindgen(method)]
+    fn picture(this: &JsHost, picture: JsValue);
 
     /// Any plain object, for the properties read here. A property that is missing is an error of the host.
     #[wasm_bindgen(extends = js_sys::Object)]
@@ -122,5 +137,13 @@ impl Monitor for Host {
 
     fn progress(&self, stage: Stage, done: usize, total: usize) {
         self.0.progress(stage_name(stage), done, total);
+    }
+
+    fn wants_pictures(&self) -> bool {
+        true
+    }
+
+    fn picture(&self, picture: StepPicture) {
+        self.0.picture(crate::step_picture(&picture));
     }
 }

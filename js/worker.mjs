@@ -6,6 +6,9 @@
  * end, { type: 'done', musicXml } or { type: 'error', message, kind }. After an error of the kind 'stopped' this worker
  * is of no more use, and one of the kind 'download' is that a part of the reader could not be downloaded.
  *
+ * After a stage that made something to be seen it sends { type: 'picture', page, stage, image, corners, staffs }, small
+ * enough for a miniature: see StepPicture in homr-wasm.
+ *
  * As long as such parts are missing it also sends { type: 'download', done, total }, in bytes, between all others: a
  * page is read as far as it goes meanwhile. Nothing is missing any more once `done` is `total`.
  */
@@ -144,6 +147,10 @@ async function read({ files, straighten, gpu, strips }) {
     for (const [index, file] of files.entries()) {
       const page = index + 1;
       networks.progress = (stage, done, total) => postMessage({ type: 'progress', page, stage, done, total });
+      networks.picture = (picture) => {
+        const transfer = picture.image ? [picture.image.data.buffer] : [];
+        postMessage({ type: 'picture', page, ...picture }, transfer);
+      };
       const { pixels, width, height } = await decodePicture(file);
       postMessage({ type: 'page', page, result: await reader.read(pixels, width, height, networks, strips) });
       networks.free();
