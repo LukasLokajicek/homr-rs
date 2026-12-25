@@ -2,7 +2,7 @@
 mod host;
 
 use homr_core::layout::{strips_of, Bounds, LineLayout, Strip};
-use homr_core::{Corners, Error, Image, PageInfo, Piece, ReadOptions, StepPicture};
+use homr_core::{Error, Image, PageInfo, Piece, ReadOptions, StepPicture};
 use homr_cv::on_its_own;
 use host::{stage_name, Host, JsHost};
 use js_sys::{Array, Object, Reflect, Uint8ClampedArray};
@@ -25,7 +25,12 @@ export interface PageResult {
   staves: number;
   /** The median distance between staff lines, in pixels of the page as given. */
   staffSpace: number;
-  /** The corners of the sheet, from the top left clockwise, if the page was straightened. */
+  /**
+   * The upper and the lower end of the fold, as shares of the picture, if it is one of an open book: its two pages were
+   * read one after the other.
+   */
+  fold: [[number, number], [number, number]] | null;
+  /** The corners of the sheet, from the top left clockwise, if the page was straightened; null for an open book. */
   straightened: [number, number][] | null;
   /** Whether the page was flattened by its staff lines instead. */
   unbent: boolean;
@@ -71,8 +76,8 @@ fn line(line: &LineLayout) -> JsValue {
     object(&properties)
 }
 
-fn corners(corners: Corners) -> JsValue {
-    array(corners, |p: [f64; 2]| array(p, JsValue::from))
+fn points<const N: usize>(points: [[f64; 2]; N]) -> JsValue {
+    array(points, |p: [f64; 2]| array(p, JsValue::from))
 }
 
 /// RGBA from gray or BGR.
@@ -89,7 +94,7 @@ fn step_picture(picture: &StepPicture) -> JsValue {
     object(&[
         ("stage", stage_name(picture.stage).into()),
         ("image", image),
-        ("corners", picture.corners.map_or(JsValue::NULL, corners)),
+        ("corners", picture.corners.map_or(JsValue::NULL, points)),
         ("staffs", array(&picture.staffs, |bounds| object(&sides(bounds)))),
     ])
 }
@@ -105,12 +110,13 @@ fn strip(strip: Strip) -> JsValue {
     ])
 }
 
-fn page_result(info: &PageInfo, strips: Vec<Strip>) -> JsValue {
+fn page_result(info: &PageInfo, width: usize, strips: Vec<Strip>) -> JsValue {
     let seconds: Vec<_> = info.seconds.iter().map(|&(stage, seconds)| (stage_name(stage), seconds.into())).collect();
     object(&[
         ("staves", info.staves.into()),
         ("staffSpace", info.staff_space.into()),
-        ("straightened", info.straightened.map_or(JsValue::NULL, corners)),
+        ("fold", info.fold.map_or(JsValue::NULL, |fold| points(fold.shares(width)))),
+        ("straightened", info.straightened.map_or(JsValue::NULL, points)),
         ("unbent", info.unbent.into()),
         ("seconds", object(&seconds)),
         ("lines", array(&info.lines, line)),
@@ -190,7 +196,7 @@ impl Reader {
         let host = Host(host);
         let info = self.piece.read(&page, &host, &host).await.map_err(js_error)?;
         let strips = if strips { strips_of(&page, &info.lines) } else { Vec::new() };
-        Ok(page_result(&info, strips).unchecked_into())
+        Ok(page_result(&info, width, strips).unchecked_into())
     }
 
     /// The MusicXML of the pages read. The reader is then ready for another piece.

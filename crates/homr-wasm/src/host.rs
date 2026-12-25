@@ -1,5 +1,5 @@
 //! The networks and the clock, which JavaScript has.
-use homr_core::{DecodedStaff, Error, Monitor, Network, Networks, Stage, StepPicture, Tensor};
+use homr_core::{DecodedStaff, Error, Half, Monitor, Network, Networks, Stage, StepPicture, Tensor};
 use js_sys::{Array, Float32Array, Int32Array};
 use wasm_bindgen::prelude::*;
 
@@ -27,8 +27,16 @@ export interface Host {
    * from 'prepare' on come a second time if a flattened page is read again as given.
    */
   progress(stage: Stage, done: number, total: number): void;
+  /** Called before each of the two pages of an open book is read, the left one first. All stages then come for each. */
+  half(half: Half): void;
   /** Called with a small picture of the page after a stage that made something to be seen. */
   picture(picture: StepPicture): void;
+}
+
+export interface Half {
+  isRight: boolean;
+  /** The upper and the lower end of the fold between the pages, as shares of the picture. */
+  fold: [[number, number], [number, number]];
 }
 
 export interface StepPicture {
@@ -53,6 +61,8 @@ extern "C" {
     async fn read_staff(this: &JsHost, image: JsTensor) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method)]
     fn progress(this: &JsHost, stage: &str, done: usize, total: usize);
+    #[wasm_bindgen(method)]
+    fn half(this: &JsHost, half: JsValue);
     #[wasm_bindgen(method)]
     fn picture(this: &JsHost, picture: JsValue);
 
@@ -137,6 +147,10 @@ impl Monitor for Host {
 
     fn progress(&self, stage: Stage, done: usize, total: usize) {
         self.0.progress(stage_name(stage), done, total);
+    }
+
+    fn half(&self, half: Half) {
+        self.0.half(crate::object(&[("isRight", half.is_right.into()), ("fold", crate::points(half.fold))]));
     }
 
     fn wants_pictures(&self) -> bool {

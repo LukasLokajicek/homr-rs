@@ -7,6 +7,7 @@ use crate::numpy::median;
 use crate::point_mapping::{chain, undo_crop, undo_resize, PointF, PointMapping};
 use crate::relieur::process_concat;
 use crate::segmentation::tile_count;
+use crate::spread::{find_fold, Cut, Fold};
 use crate::staff_parsing::parse_staffs;
 use crate::staff_relations::relate_staffs;
 use crate::step_pictures::{self, StepPicture};
@@ -44,16 +45,60 @@ pub trait Monitor {
         false
     }
 
+    /// Called before each of the two pages of an open book is read, the left one first. All stages then come for each.
+    fn half(&self, _half: Half) {}
+
     /// Called after `Straighten`, if it changed the page, and after `Prepare`, `Segmentation` and `Staffs`.
     fn picture(&self, _picture: StepPicture) {}
 }
 
 impl Monitor for () {}
 
+/// One of the two pages of an open book.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Half {
+    pub is_right: bool,
+    /// The upper and the lower end of the fold between the pages, as shares of the picture.
+    pub fold: [[f64; 2]; 2],
+}
+
+/// Tells about a page cut out of a picture as if it was read from there.
+struct CutOut<'a, M> {
+    monitor: &'a M,
+    /// Where it starts from the left, and its width, as shares of the picture.
+    left: f64,
+    width: f64,
+}
+
+impl<M> CutOut<'_, M> {
+    fn across(&self, x: f64) -> f64 {
+        self.left + x * self.width
+    }
+}
+
+impl<M: Monitor> Monitor for CutOut<'_, M> {
+    fn now(&self) -> f64 {
+        self.monitor.now()
+    }
+
+    fn progress(&self, stage: Stage, done: usize, total: usize) {
+        self.monitor.progress(stage, done, total);
+    }
+
+    fn wants_pictures(&self) -> bool {
+        self.monitor.wants_pictures()
+    }
+
+    fn picture(&self, mut picture: StepPicture) {
+        picture.corners = picture.corners.map(|corners| corners.map(|[x, y]| [self.across(x), y]));
+        self.monitor.picture(picture);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOptions {
-    /// Straightens photos of pages first, by the edges of the paper or else by the staff lines. Without it, results are
-    /// those of native homr.
+    /// Reads the two pages of an open book one after the other, and straightens photos of pages first, by the edges of
+    /// the paper or else by the staff lines. Without it, results are those of native homr.
     pub straighten: bool,
 }
 
@@ -70,13 +115,15 @@ pub struct PageInfo {
     pub staves: usize,
     /// The median distance between staff lines, in pixels of the page as given; 0 without staffs.
     pub staff_space: f64,
-    /// The corners of the sheet in the page as given, if it was straightened.
+    /// The fold, if the picture is one of an open book: its two pages were read one after the other.
+    pub fold: Option<Fold>,
+    /// The corners of the sheet in the page as given, if it was straightened. None for an open book.
     pub straightened: Option<Corners>,
     /// Whether the page was flattened by its staff lines instead.
     pub unbent: bool,
     /// Seconds each stage took; none for a page without staffs.
     pub seconds: Vec<(Stage, f64)>,
-    /// Where each line of music is on the page as given, from top to bottom, with the measure that starts it.
+    /// Where each line of music is on the page as given, from top to bottom, page by page in an open book, with the measure that starts it.
     pub lines: Vec<LineLayout>,
     /// How long the music of this page and the pages before is, in quarter notes.
     pub quarters: f64,
@@ -261,7 +308,27 @@ async fn read_flattened<M: Monitor>(
     stages.end(Stage::MusicXml);
 
     let seconds = std::mem::take(&mut stages.seconds);
-    Ok((xml, PageInfo { staves, staff_space: space, straightened, unbent, seconds, lines, quarters }))
+    Ok((xml, PageInfo { staves, staff_space: space, fold: None, straightened, unbent, seconds, lines, quarters }))
+}
+
+/// What was found on the pages of one picture, taken together: none, one, or the two of an open book.
+fn join(pages: Vec<PageInfo>, fold: Option<Fold>) -> PageInfo {
+    let count = pages.len().max(1) as f64;
+    let mut all = PageInfo { fold, ..Default::default() };
+    for page in pages {
+        all.staves += page.staves;
+        all.staff_space += page.staff_space / count;
+        all.straightened = page.straightened.filter(|_| fold.is_none());
+        all.unbent |= page.unbent;
+        all.lines.extend(page.lines);
+        for (stage, seconds) in page.seconds {
+            match all.seconds.iter_mut().find(|(before, _)| *before == stage) {
+                Some((_, sum)) => *sum += seconds,
+                None => all.seconds.push((stage, seconds)),
+            }
+        }
+    }
+    all
 }
 
 /// A piece, read page by page.
@@ -280,26 +347,68 @@ impl Piece {
         Piece { options, ..Default::default() }
     }
 
-    /// Reads the next page, given in BGR. A page without staffs is skipped. After an error the piece is as it was
-    /// before this page.
+    /// Reads the next page, given in BGR, or the next two from a picture of an open book. A page without staffs is
+    /// skipped. After an error the piece is as it was before this picture.
     pub async fn read(
         &mut self,
         page: &Image,
         networks: &impl Networks,
         monitor: &impl Monitor,
     ) -> Result<PageInfo, Error> {
-        let (xml, mut info) = match read_page(page, networks, monitor, self.options, &self.times).await {
-            Ok(read) => read,
-            Err(Error::NoStaffs) => return Ok(PageInfo { quarters: self.quarters, ..Default::default() }),
-            Err(error) => return Err(error),
+        let started = monitor.now();
+        let fold = if self.options.straighten {
+            monitor.progress(Stage::Straighten, 0, 1);
+            find_fold(page)
+        } else {
+            None
         };
+        let looked_for = monitor.now() - started;
+        let mut read = Vec::new();
+        match fold {
+            None => match read_page(page, networks, monitor, self.options, &self.times).await {
+                Err(Error::NoStaffs) => {}
+                result => read.push(result?),
+            },
+            Some(fold) => {
+                for is_right in [false, true] {
+                    monitor.half(Half { is_right, fold: fold.shares(page.width) });
+                    let Cut { image, left } = fold.cut(page, is_right);
+                    let share = |x: usize| x as f64 / page.width as f64;
+                    let cut_out = CutOut { monitor, left: share(left), width: share(image.width) };
+                    let times = read.last().map(|(xml, _)| last_time_signatures(xml));
+                    let times = times.as_ref().unwrap_or(&self.times);
+                    match read_page(&image, networks, &cut_out, self.options, times).await {
+                        Err(Error::NoStaffs) => {}
+                        result => {
+                            let (xml, mut info) = result?;
+                            for LineLayout { bounds, .. } in &mut info.lines {
+                                (bounds.left, bounds.right) =
+                                    (cut_out.across(bounds.left), cut_out.across(bounds.right));
+                            }
+                            read.push((xml, info));
+                        }
+                    }
+                }
+            }
+        }
+        // From here on nothing fails.
+        let infos: Vec<PageInfo> = read.into_iter().map(|(xml, info)| self.add(xml, info)).collect();
+        let mut info = join(infos, fold);
+        info.quarters = self.quarters;
+        if let Some((_, seconds)) = info.seconds.iter_mut().find(|(stage, _)| *stage == Stage::Straighten) {
+            *seconds += looked_for;
+        }
+        Ok(info)
+    }
+
+    /// Adds a page that was read. Its lines are then counted from the start of the piece.
+    fn add(&mut self, xml: Element, mut info: PageInfo) -> PageInfo {
         info.lines.iter_mut().for_each(|line| line.measure += self.measures);
         self.measures += count_measures(&xml);
         self.quarters += info.quarters;
-        info.quarters = self.quarters;
         self.times = last_time_signatures(&xml);
         self.pages.push(xml);
-        Ok(info)
+        info
     }
 
     /// The MusicXML of all pages; fails if none has staffs.
@@ -309,5 +418,47 @@ impl Piece {
             1 => Ok(self.pages.remove(0)),
             _ => process_concat(&self.pages),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Bounds;
+
+    #[test]
+    fn a_page_cut_out_is_told_about_as_part_of_the_picture() {
+        #[derive(Default)]
+        struct Last(std::cell::RefCell<Option<StepPicture>>);
+        impl Monitor for Last {
+            fn picture(&self, picture: StepPicture) {
+                self.0.replace(Some(picture));
+            }
+        }
+        let last = Last::default();
+        let corners = Some([[0.0, 0.1], [1.0, 0.1], [1.0, 0.9], [0.5, 0.9]]);
+        let picture = StepPicture { stage: Stage::Straighten, image: None, corners, staffs: Vec::new() };
+        CutOut { monitor: &last, left: 0.5, width: 0.4 }.picture(picture);
+        let seen = last.0.take().unwrap().corners.unwrap();
+        let expected = [[0.5, 0.1], [0.9, 0.1], [0.9, 0.9], [0.7, 0.9]];
+        assert!(seen.iter().flatten().zip(expected.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-9), "{seen:?}");
+    }
+
+    #[test]
+    fn both_pages_of_a_book_are_taken_together() {
+        let line = |measure| LineLayout { measure, bounds: Bounds { top: 0.1, bottom: 0.2, left: 0.0, right: 0.4 } };
+        let page = |staves, space, measure| PageInfo {
+            staves,
+            staff_space: space,
+            straightened: Some([[0.0; 2]; 4]),
+            seconds: vec![(Stage::Staffs, 2.0)],
+            lines: vec![line(measure)],
+            ..Default::default()
+        };
+        let fold = Fold { top: 5.0, bottom: 6.0 };
+        let both = join(vec![page(2, 10.0, 0), page(4, 12.0, 7)], Some(fold));
+        assert_eq!((both.staves, both.staff_space, both.straightened, both.fold), (6, 11.0, None, Some(fold)));
+        assert_eq!((both.seconds, both.lines), (vec![(Stage::Staffs, 4.0)], vec![line(0), line(7)]));
+        assert!(join(vec![page(2, 10.0, 0)], None).straightened.is_some());
     }
 }
